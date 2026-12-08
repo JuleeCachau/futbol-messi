@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users, Trophy, Calendar, Shield, CheckCircle2, Copy, Check,
   Shuffle, Sparkles, UserPlus, UserMinus, RotateCcw,
-  Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound
+  Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
+  ChevronLeft, ChevronRight, History
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, updateDoc,
@@ -16,7 +17,6 @@ import {
 } from 'firebase/auth';
 import { db, auth } from './firebase';
 
-// Definí acá tu usuario Master: la primera cuenta que se registre con este usuario toma el rol 'master' automáticamente.
 const MASTER_USERNAME = 'julian';
 
 const POSICIONES = ['Arquero', 'Defensor', 'Mediocampista', 'Delantero'];
@@ -27,6 +27,28 @@ const POS_CONFIG = {
   Mediocampista: { abbr: 'MED', bg: 'bg-emerald-100', text: 'text-emerald-800', border: 'border-emerald-300', dot: 'bg-emerald-500' },
   Delantero: { abbr: 'DEL', bg: 'bg-rose-100', text: 'text-rose-800', border: 'border-rose-300', dot: 'bg-rose-500' },
 };
+
+function obtenerProximoJuevesISO() {
+  const hoy = new Date();
+  const dia = hoy.getDay(); // 4 = jueves
+  const diff = (4 - dia + 7) % 7 || 7;
+  const prox = new Date(hoy);
+  prox.setDate(hoy.getDate() + diff);
+  return prox.toISOString().split('T')[0];
+}
+
+function formatearFechaLarga(fechaISO, hora) {
+  if (!fechaISO) return hora ? `Próximo partido · ${hora} hs` : 'Fecha a confirmar';
+  const [y, m, d] = fechaISO.split('-').map(Number);
+  const fechaObj = new Date(y, m - 1, d);
+  const dias = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+  const meses = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+  ];
+  const base = `${dias[fechaObj.getDay()]} ${d} de ${meses[m - 1]}`;
+  return hora ? `${base} · ${hora} hs` : base;
+}
 
 function normalizarEmail(usuarioOEmail) {
   const limpio = usuarioOEmail.trim().toLowerCase().replace(/\s+/g, '');
@@ -63,14 +85,19 @@ export default function App() {
   // Datos sincronizados desde Firestore
   const [jugadores, setJugadores] = useState([]);
   const [partido, setPartido] = useState({
-    fecha: 'Jueves 21:00 hs',
-    cancha: 'Cancha 1 (Fútbol 7)',
+    fechaISO: obtenerProximoJuevesISO(),
+    hora: '22:00',
+    fecha: formatearFechaLarga(obtenerProximoJuevesISO(), '22:00'),
+    cancha: 'Esquina Velez (Cancha de 7)',
     titularesIds: [],
     suplentesIds: [],
     equipoAIds: [],
     equipoBIds: [],
   });
   const [historial, setHistorial] = useState([]);
+
+  // Selector en pestaña Fecha: 'proximo' o el ID de un partido del historial
+  const [vistaFechaId, setVistaFechaId] = useState('proximo');
 
   // Pantalla Login / Registro
   const [modoRegistro, setModoRegistro] = useState(false);
@@ -86,7 +113,8 @@ export default function App() {
   // Controles de partido y edición
   const [jugadorParaSumarAdmin, setJugadorParaSumarAdmin] = useState('');
   const [editandoPartido, setEditandoPartido] = useState(false);
-  const [tempFecha, setTempFecha] = useState('');
+  const [tempFechaISO, setTempFechaISO] = useState('');
+  const [tempHora, setTempHora] = useState('22:00');
   const [tempCancha, setTempCancha] = useState('');
 
   // Modal Editar Ficha
@@ -117,7 +145,7 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // --- ESCUCHAR DATOS DE FIRESTORE CUANDO HAY SESIÓN ---
+  // --- ESCUCHAR DATOS DE FIRESTORE ---
   useEffect(() => {
     if (!usuarioAuth) return;
 
@@ -129,11 +157,19 @@ export default function App() {
     const partidoRef = doc(db, 'partido_actual', 'proximo');
     const unsubPartido = onSnapshot(partidoRef, async (docSnap) => {
       if (docSnap.exists()) {
-        setPartido(docSnap.data());
+        const data = docSnap.data();
+        setPartido({
+          fechaISO: data.fechaISO || obtenerProximoJuevesISO(),
+          hora: data.hora || '22:00',
+          ...data,
+        });
       } else {
+        const defISO = obtenerProximoJuevesISO();
         await setDoc(partidoRef, {
-          fecha: 'Jueves 21:00 hs',
-          cancha: 'Cancha 1 (Fútbol 7)',
+          fechaISO: defISO,
+          hora: '22:00',
+          fecha: formatearFechaLarga(defISO, '22:00'),
+          cancha: 'Esquina Velez (Cancha de 7)',
           titularesIds: [],
           suplentesIds: [],
           equipoAIds: [],
@@ -155,7 +191,7 @@ export default function App() {
     };
   }, [usuarioAuth]);
 
-  // --- PERFIL Y PERMISOS DEL USUARIO LOGUEADO ---
+  // --- PERFIL Y PERMISOS ---
   const miPerfil = useMemo(() => {
     if (!usuarioAuth) return null;
     return jugadores.find((j) => j.id === usuarioAuth.uid) || null;
@@ -165,7 +201,7 @@ export default function App() {
   const esMaster = miRol === 'master';
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
 
-  // --- MANEJO DE LOGIN Y REGISTRO ---
+  // --- LOGIN / REGISTRO ---
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -207,7 +243,6 @@ export default function App() {
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
         const cred = await signInWithEmailAndPassword(auth, emailFinal, authPassword);
-        // Verificar si por algún motivo su documento en jugadores no existe aún
         const docRef = doc(db, 'jugadores', cred.user.uid);
         const snap = await getDoc(docRef);
         if (!snap.exists()) {
@@ -231,7 +266,11 @@ export default function App() {
       console.error(err);
       if (err.code === 'auth/email-already-in-use') {
         setAuthError('Ese nombre de usuario ya está registrado. Probá con otro o iniciá sesión.');
-      } else if (err.code === 'auth/invalid-credential' || err.code === 'auth/wrong-password' || err.code === 'auth/user-not-found') {
+      } else if (
+        err.code === 'auth/invalid-credential' ||
+        err.code === 'auth/wrong-password' ||
+        err.code === 'auth/user-not-found'
+      ) {
         setAuthError('Usuario o contraseña incorrectos.');
       } else if (err.code === 'auth/weak-password') {
         setAuthError('La contraseña debe tener al menos 6 caracteres.');
@@ -304,7 +343,36 @@ export default function App() {
     return map;
   }, [tablaOrdenada]);
 
-  // --- EDITAR FICHA (SOLO PROPIA O MASTER) ---
+  // Partido histórico seleccionado en el calendario de la pestaña Fecha
+  const partidoHistoricoSeleccionado = useMemo(() => {
+    if (vistaFechaId === 'proximo') return null;
+    return historial.find((h) => h.id === vistaFechaId) || null;
+  }, [vistaFechaId, historial]);
+
+  const indiceHistorialActual = useMemo(() => {
+    if (vistaFechaId === 'proximo') return -1;
+    return historial.findIndex((h) => h.id === vistaFechaId);
+  }, [vistaFechaId, historial]);
+
+  const irAFechaAnterior = () => {
+    if (historial.length === 0) return;
+    if (vistaFechaId === 'proximo') {
+      setVistaFechaId(historial[0].id);
+    } else if (indiceHistorialActual < historial.length - 1) {
+      setVistaFechaId(historial[indiceHistorialActual + 1].id);
+    }
+  };
+
+  const irAFechaSiguiente = () => {
+    if (vistaFechaId === 'proximo') return;
+    if (indiceHistorialActual <= 0) {
+      setVistaFechaId('proximo');
+    } else {
+      setVistaFechaId(historial[indiceHistorialActual - 1].id);
+    }
+  };
+
+  // --- EDITAR FICHA ---
   const puedeEditarFicha = (jugadorId) => {
     if (!usuarioAuth) return false;
     return usuarioAuth.uid === jugadorId || esMaster;
@@ -344,7 +412,7 @@ export default function App() {
     }
   };
 
-  // --- GESTIÓN DE ROLES (SOLO MASTER) ---
+  // --- ROLES (MASTER) ---
   const cambiarRolUsuario = async (jugador, nuevoRol) => {
     if (!esMaster) return;
     if (jugador.rol === 'master') {
@@ -360,10 +428,9 @@ export default function App() {
     }
   };
 
-  // --- CONVOCATORIA (ANOTAR / DAR DE BAJA) ---
+  // --- CONVOCATORIA ---
   const anotarJugadorPorId = async (idJugador) => {
     if (!idJugador) return;
-    // Un jugador común solo puede anotarse a sí mismo; Admin/Master puede anotar a cualquiera
     if (idJugador !== usuarioAuth.uid && !esAdminOMaster) {
       mostrarNotif('Solo podés anotarte a vos mismo.');
       return;
@@ -399,7 +466,6 @@ export default function App() {
   };
 
   const darDeBajaPorId = async (idJugador) => {
-    // Un jugador común solo puede darse de baja a sí mismo; Admin/Master puede bajar a cualquiera
     if (idJugador !== usuarioAuth.uid && !esAdminOMaster) {
       mostrarNotif('Solo podés darte de baja a vos mismo.');
       return;
@@ -438,20 +504,26 @@ export default function App() {
 
   const guardarInfoPartido = async () => {
     if (!esAdminOMaster) return;
+    const fechaFormateada = formatearFechaLarga(tempFechaISO, tempHora);
     try {
       await updateDoc(doc(db, 'partido_actual', 'proximo'), {
-        fecha: tempFecha || partido.fecha,
+        fechaISO: tempFechaISO,
+        hora: tempHora,
+        fecha: fechaFormateada,
         cancha: tempCancha || partido.cancha,
       });
       setEditandoPartido(false);
-      mostrarNotif('Datos del partido actualizados');
+      mostrarNotif('Fecha y sede del próximo partido actualizadas');
     } catch (err) {
       console.error(err);
     }
   };
 
   const copiarListaWhatsApp = () => {
-    let texto = `⚽ *FÚTBOL 7 - ${partido.fecha.toUpperCase()}*\n`;
+    const tituloFecha = partido.fechaISO
+      ? formatearFechaLarga(partido.fechaISO, partido.hora)
+      : partido.fecha;
+    let texto = `⚽ *FÚTBOL 7 - ${tituloFecha.toUpperCase()}*\n`;
     texto += `📍 ${partido.cancha}\n\n`;
     texto += `*TITULARES (${titulares.length}/14):*\n`;
     for (let i = 0; i < 14; i++) {
@@ -475,7 +547,7 @@ export default function App() {
     mostrarNotif('Lista copiada para pegar en WhatsApp');
   };
 
-  // --- ARMADOR INTELIGENTE DE EQUIPOS (SOLO ADMIN / MASTER) ---
+  // --- ARMADOR INTELIGENTE DE EQUIPOS ---
   const armarEquiposBalanceados = async () => {
     if (!esAdminOMaster || titulares.length < 2) return;
 
@@ -573,7 +645,7 @@ export default function App() {
     });
   };
 
-  // --- CERRAR FECHA Y SUMAR PUNTOS (SOLO ADMIN / MASTER) ---
+  // --- CERRAR FECHA Y SUMAR PUNTOS ---
   const cerrarPartido = async (resultado) => {
     if (!esAdminOMaster || equipoA.length === 0 || equipoB.length === 0) return;
 
@@ -604,17 +676,33 @@ export default function App() {
       });
     });
 
+    const fechaTexto = partido.fechaISO
+      ? formatearFechaLarga(partido.fechaISO, partido.hora)
+      : partido.fecha;
+
     const nuevoHistRef = doc(collection(db, 'historial_partidos'));
     batch.set(nuevoHistRef, {
-      fecha: partido.fecha,
+      fechaISO: partido.fechaISO || '',
+      hora: partido.hora || '22:00',
+      fecha: fechaTexto,
       cancha: partido.cancha,
       resultado,
-      equipoA: equipoA.map((j) => ({ nombre: nombreCompleto(j), posicion: j.posicion })),
-      equipoB: equipoB.map((j) => ({ nombre: nombreCompleto(j), posicion: j.posicion })),
+      equipoA: equipoA.map((j) => ({ id: j.id, nombre: nombreCompleto(j), posicion: j.posicion })),
+      equipoB: equipoB.map((j) => ({ id: j.id, nombre: nombreCompleto(j), posicion: j.posicion })),
       timestamp: Date.now(),
     });
 
+    // Avanzar sugerencia de fecha 7 días automáticamente para la próxima semana
+    let siguienteISO = obtenerProximoJuevesISO();
+    if (partido.fechaISO) {
+      const [y, m, d] = partido.fechaISO.split('-').map(Number);
+      const prox = new Date(y, m - 1, d + 7);
+      siguienteISO = prox.toISOString().split('T')[0];
+    }
+
     batch.update(doc(db, 'partido_actual', 'proximo'), {
+      fechaISO: siguienteISO,
+      fecha: formatearFechaLarga(siguienteISO, partido.hora || '22:00'),
       titularesIds: [],
       suplentesIds: [],
       equipoAIds: [],
@@ -622,11 +710,12 @@ export default function App() {
     });
 
     await batch.commit();
-    mostrarNotif('¡Partido cerrado! Puntos sumados a la tabla anual');
-    setActiveTab('tabla');
+    mostrarNotif('¡Partido cerrado! Ya podés verlo en el historial de Fechas');
+    setVistaFechaId(nuevoHistRef.id);
+    setActiveTab('fecha');
   };
 
-  // --- REINICIAR AÑO (SOLO MASTER) ---
+  // --- REINICIAR AÑO (MASTER) ---
   const reiniciarTemporada = async () => {
     if (!esMaster) return;
     const batch = writeBatch(db);
@@ -687,7 +776,6 @@ export default function App() {
     return null;
   };
 
-  // --- PANTALLA DE CARGA INICIAL ---
   if (cargandoAuth) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center text-slate-500 text-sm">
@@ -696,7 +784,7 @@ export default function App() {
     );
   }
 
-  // --- PANTALLA DE LOGIN / REGISTRO ---
+  // --- LOGIN / REGISTRO ---
   if (!usuarioAuth) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-emerald-800 via-emerald-700 to-slate-900 flex items-center justify-center p-4 font-sans">
@@ -859,7 +947,11 @@ export default function App() {
     );
   }
 
-  // --- APLICACIÓN PRINCIPAL (LOGUEADO) ---
+  const tituloPartidoActual = partido.fechaISO
+    ? formatearFechaLarga(partido.fechaISO, partido.hora)
+    : partido.fecha;
+
+  // --- APLICACIÓN PRINCIPAL ---
   return (
     <div className="min-h-screen bg-slate-100 text-slate-800 pb-20 font-sans">
       {/* HEADER */}
@@ -962,252 +1054,475 @@ export default function App() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
-        {/* ================= TAB 1: FECHA ACTUAL ================= */}
+        {/* ================= TAB 1: FECHA (CALENDARIO + PRÓXIMO + HISTORIAL) ================= */}
         {activeTab === 'fecha' && (
           <>
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
-              {!editandoPartido ? (
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                      Próximo Partido
-                    </span>
-                    <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2 pt-1">
-                      <Clock className="w-5 h-5 text-emerald-600" />
-                      {partido.fecha}
-                    </h2>
-                    <p className="text-slate-600 text-sm flex items-center gap-2">
-                      <MapPin className="w-4 h-4 text-slate-400" />
-                      {partido.cancha}
-                    </p>
-                  </div>
-                  {esAdminOMaster && (
-                    <button
-                      onClick={() => {
-                        setTempFecha(partido.fecha);
-                        setTempCancha(partido.cancha);
-                        setEditandoPartido(true);
-                      }}
-                      className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition"
-                      title="Editar fecha y cancha"
-                    >
-                      <Edit3 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <h3 className="font-semibold text-sm text-slate-700">Editar detalles del partido</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      value={tempFecha}
-                      onChange={(e) => setTempFecha(e.target.value)}
-                      className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                    <input
-                      type="text"
-                      value={tempCancha}
-                      onChange={(e) => setTempCancha(e.target.value)}
-                      className="border border-slate-300 rounded-lg px-3 py-2 text-sm"
-                    />
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      onClick={() => setEditandoPartido(false)}
-                      className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      onClick={guardarInfoPartido}
-                      className="px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 flex items-center gap-1"
-                    >
-                      <Save className="w-3.5 h-3.5" /> Guardar
-                    </button>
-                  </div>
-                </div>
-              )}
+            {/* BARRA NAVEGADORA DE CALENDARIO / HISTORIAL */}
+            <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={irAFechaAnterior}
+                disabled={
+                  historial.length === 0 ||
+                  (vistaFechaId !== 'proximo' && indiceHistorialActual >= historial.length - 1)
+                }
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 transition"
+                title="Ver partido anterior"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
 
-              {/* Barra de cupo */}
-              <div className="mt-4 pt-3 border-t border-slate-100">
-                <div className="flex justify-between text-xs font-medium mb-1.5">
-                  <span className="text-slate-600">
-                    Cupo titulares: <strong className="text-slate-900">{titulares.length} de 14</strong>
-                  </span>
-                  <span className={titulares.length === 14 ? 'text-emerald-600 font-semibold' : 'text-amber-600'}>
-                    {titulares.length === 14 ? '¡Lista completa!' : `Faltan ${14 - titulares.length}`}
-                  </span>
-                </div>
-                <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-300 ${
-                      titulares.length === 14 ? 'bg-emerald-500' : 'bg-amber-400'
-                    }`}
-                    style={{ width: `${Math.min(100, (titulares.length / 14) * 100)}%` }}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* MI ACCIÓN RÁPIDA (ANOTARME / BAJARME) */}
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h3 className="font-bold text-slate-800 text-sm">Tu asistencia esta semana</h3>
-                  <p className="text-xs text-slate-500">
-                    {estoyAnotado
-                      ? 'Ya estás en la lista del partido.'
-                      : titulares.length < 14
-                      ? 'Hay lugar disponible entre los 14 titulares.'
-                      : 'Cupo titular lleno: entrás como suplente.'}
-                  </p>
-                </div>
-
-                {!estoyAnotado ? (
-                  <button
-                    onClick={() => anotarJugadorPorId(usuarioAuth.uid)}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shrink-0 shadow-sm"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                    {titulares.length < 14 ? 'Anotarme' : 'Ir a Suplentes'}
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => darDeBajaPorId(usuarioAuth.uid)}
-                    className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shrink-0"
-                  >
-                    <UserMinus className="w-4 h-4" />
-                    Darse de baja
-                  </button>
-                )}
-              </div>
-
-              {/* CONTROL EXTRA SOLO PARA ADMIN / MASTER: SUMAR A OTRO JUGADOR */}
-              {esAdminOMaster && (
-                <div className="pt-3 border-t border-slate-100">
-                  <label className="block text-[11px] font-bold uppercase tracking-wider text-indigo-700 mb-1.5">
-                    Panel {miRol.toUpperCase()}: Sumar a otro jugador manualmente
-                  </label>
-                  <div className="flex gap-2">
-                    <select
-                      value={jugadorParaSumarAdmin}
-                      onChange={(e) => setJugadorParaSumarAdmin(e.target.value)}
-                      className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm"
-                    >
-                      <option value="">Seleccionar jugador del plantel...</option>
-                      {jugadoresNoAnotados.map((j) => (
-                        <option key={j.id} value={j.id}>
-                          {nombreCompleto(j)} ({j.posicion})
+              <div className="flex-1 flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-emerald-600 shrink-0 hidden sm:block" />
+                <select
+                  value={vistaFechaId}
+                  onChange={(e) => {
+                    setVistaFechaId(e.target.value);
+                    setEditandoPartido(false);
+                  }}
+                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="proximo">📅 Próximo: {tituloPartidoActual}</option>
+                  {historial.length > 0 && (
+                    <optgroup label="Partidos Jugados (Historial)">
+                      {historial.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          🏁 {h.fecha} —{' '}
+                          {h.resultado === 'A'
+                            ? 'Ganó Equipo A'
+                            : h.resultado === 'B'
+                            ? 'Ganó Equipo B'
+                            : 'Empate'}
                         </option>
                       ))}
-                    </select>
-                    <button
-                      type="button"
-                      disabled={!jugadorParaSumarAdmin}
-                      onClick={() => anotarJugadorPorId(jugadorParaSumarAdmin)}
-                      className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-semibold px-3.5 py-2 rounded-xl text-xs sm:text-sm transition shrink-0"
-                    >
-                      Sumar
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* LISTA DE TITULARES */}
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                <h3 className="font-bold text-slate-800 text-sm">Titulares ({titulares.length}/14)</h3>
-                <button
-                  onClick={copiarListaWhatsApp}
-                  className="flex items-center gap-1.5 text-xs font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 px-3 py-1.5 rounded-lg transition"
-                >
-                  {copiado ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copiado ? '¡Copiada!' : 'Copiar WhatsApp'}
-                </button>
+                    </optgroup>
+                  )}
+                </select>
               </div>
 
-              <div className="divide-y divide-slate-100">
-                {Array.from({ length: 14 }).map((_, idx) => {
-                  const jugador = titulares[idx];
-                  const esMiFila = jugador?.id === usuarioAuth.uid;
-                  const puedeBajarlo = jugador && (esMiFila || esAdminOMaster);
+              <button
+                type="button"
+                onClick={irAFechaSiguiente}
+                disabled={vistaFechaId === 'proximo'}
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 transition"
+                title="Volver a fecha más reciente"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
 
-                  return (
-                    <div
-                      key={idx}
-                      className={`px-4 py-2.5 flex items-center justify-between ${
-                        esMiFila ? 'bg-emerald-50/60' : 'hover:bg-slate-50/60'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <span
-                          className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
-                            jugador ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-400'
-                          }`}
-                        >
-                          {idx + 1}
+            {/* VISTA A: PRÓXIMO PARTIDO (CONVOCATORIA) */}
+            {vistaFechaId === 'proximo' && (
+              <>
+                <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+                  {!editandoPartido ? (
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                          Próximo Partido · Convocatoria Abierta
                         </span>
-                        {jugador ? (
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-medium text-slate-800 text-sm">
-                              {nombreCompleto(jugador)} {esMiFila && <span className="text-emerald-700 font-bold">(Vos)</span>}
-                            </span>
-                            <BadgePosicion posicion={jugador.posicion} />
-                            <span className="text-[11px] text-slate-400">
-                              #{rankingMap[jugador.id]} ({jugador.puntos || 0} pts)
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400 text-sm italic">Lugar disponible</span>
-                        )}
+                        <h2 className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2 pt-1">
+                          <Clock className="w-5 h-5 text-emerald-600 shrink-0" />
+                          <span>{tituloPartidoActual}</span>
+                        </h2>
+                        <p className="text-slate-600 text-sm flex items-center gap-2">
+                          <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
+                          <span>{partido.cancha}</span>
+                        </p>
                       </div>
-
-                      {puedeBajarlo && (
+                      {esAdminOMaster && (
                         <button
-                          onClick={() => darDeBajaPorId(jugador.id)}
-                          className="text-xs text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg font-medium flex items-center gap-1 transition shrink-0"
+                          onClick={() => {
+                            setTempFechaISO(partido.fechaISO || obtenerProximoJuevesISO());
+                            setTempHora(partido.hora || '22:00');
+                            setTempCancha(partido.cancha || '');
+                            setEditandoPartido(true);
+                          }}
+                          className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition"
+                          title="Cambiar día, hora o cancha"
                         >
-                          <UserMinus className="w-3.5 h-3.5" /> Bajar
+                          <Edit3 className="w-4 h-4" />
                         </button>
                       )}
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* SUPLENTES */}
-            {suplentes.length > 0 && (
-              <div className="bg-white rounded-2xl shadow-sm border border-amber-200 overflow-hidden">
-                <div className="px-4 py-3 bg-amber-50 border-b border-amber-200">
-                  <h3 className="font-bold text-amber-900 text-sm">Lista de Espera / Suplentes ({suplentes.length})</h3>
-                </div>
-                <div className="divide-y divide-amber-100">
-                  {suplentes.map((jugador, idx) => {
-                    const esMiFila = jugador.id === usuarioAuth.uid;
-                    const puedeBajarlo = esMiFila || esAdminOMaster;
-                    return (
-                      <div key={jugador.id} className="px-4 py-2.5 flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-xs font-bold flex items-center justify-center">
-                            S{idx + 1}
-                          </span>
-                          <span className="font-medium text-slate-800 text-sm">{nombreCompleto(jugador)}</span>
-                          <BadgePosicion posicion={jugador.posicion} />
+                  ) : (
+                    <div className="space-y-3">
+                      <h3 className="font-semibold text-sm text-slate-700">Configurar fecha y cancha del partido</h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Día exacto</label>
+                          <input
+                            type="date"
+                            value={tempFechaISO}
+                            onChange={(e) => setTempFechaISO(e.target.value)}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
                         </div>
-                        {puedeBajarlo && (
-                          <button
-                            onClick={() => darDeBajaPorId(jugador.id)}
-                            className="text-xs text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg font-medium flex items-center gap-1"
-                          >
-                            <UserMinus className="w-3.5 h-3.5" /> Bajar
-                          </button>
-                        )}
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Hora</label>
+                          <input
+                            type="time"
+                            value={tempHora}
+                            onChange={(e) => setTempHora(e.target.value)}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Sede / Cancha</label>
+                          <input
+                            type="text"
+                            value={tempCancha}
+                            onChange={(e) => setTempCancha(e.target.value)}
+                            placeholder="Ej: Esquina Velez (Cancha de 7)"
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
                       </div>
-                    );
-                  })}
+                      <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => setEditandoPartido(false)}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          onClick={guardarInfoPartido}
+                          className="px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 flex items-center gap-1"
+                        >
+                          <Save className="w-3.5 h-3.5" /> Guardar Fecha
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Barra de cupo */}
+                  <div className="mt-4 pt-3 border-t border-slate-100">
+                    <div className="flex justify-between text-xs font-medium mb-1.5">
+                      <span className="text-slate-600">
+                        Cupo titulares: <strong className="text-slate-900">{titulares.length} de 14</strong>
+                      </span>
+                      <span className={titulares.length === 14 ? 'text-emerald-600 font-semibold' : 'text-amber-600'}>
+                        {titulares.length === 14 ? '¡Lista completa!' : `Faltan ${14 - titulares.length}`}
+                      </span>
+                    </div>
+                    <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          titulares.length === 14 ? 'bg-emerald-500' : 'bg-amber-400'
+                        }`}
+                        style={{ width: `${Math.min(100, (titulares.length / 14) * 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* MI ACCIÓN RÁPIDA */}
+                <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-bold text-slate-800 text-sm">Tu asistencia esta semana</h3>
+                      <p className="text-xs text-slate-500">
+                        {estoyAnotado
+                          ? 'Ya estás en la lista del partido.'
+                          : titulares.length < 14
+                          ? 'Hay lugar disponible entre los 14 titulares.'
+                          : 'Cupo titular lleno: entrás como suplente.'}
+                      </p>
+                    </div>
+
+                    {!estoyAnotado ? (
+                      <button
+                        onClick={() => anotarJugadorPorId(usuarioAuth.uid)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shrink-0 shadow-sm"
+                      >
+                        <UserPlus className="w-4 h-4" />
+                        {titulares.length < 14 ? 'Anotarme' : 'Ir a Suplentes'}
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => darDeBajaPorId(usuarioAuth.uid)}
+                        className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shrink-0"
+                      >
+                        <UserMinus className="w-4 h-4" />
+                        Darse de baja
+                      </button>
+                    )}
+                  </div>
+
+                  {esAdminOMaster && (
+                    <div className="pt-3 border-t border-slate-100">
+                      <label className="block text-[11px] font-bold uppercase tracking-wider text-indigo-700 mb-1.5">
+                        Panel {miRol.toUpperCase()}: Sumar a otro jugador manualmente
+                      </label>
+                      <div className="flex gap-2">
+                        <select
+                          value={jugadorParaSumarAdmin}
+                          onChange={(e) => setJugadorParaSumarAdmin(e.target.value)}
+                          className="flex-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm"
+                        >
+                          <option value="">Seleccionar jugador del plantel...</option>
+                          {jugadoresNoAnotados.map((j) => (
+                            <option key={j.id} value={j.id}>
+                              {nombreCompleto(j)} ({j.posicion})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!jugadorParaSumarAdmin}
+                          onClick={() => anotarJugadorPorId(jugadorParaSumarAdmin)}
+                          className="bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-semibold px-3.5 py-2 rounded-xl text-xs sm:text-sm transition shrink-0"
+                        >
+                          Sumar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* LISTA DE TITULARES */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <h3 className="font-bold text-slate-800 text-sm">Titulares ({titulares.length}/14)</h3>
+                    <button
+                      onClick={copiarListaWhatsApp}
+                      className="flex items-center gap-1.5 text-xs font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 px-3 py-1.5 rounded-lg transition"
+                    >
+                      {copiado ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiado ? '¡Copiada!' : 'Copiar WhatsApp'}
+                    </button>
+                  </div>
+
+                  <div className="divide-y divide-slate-100">
+                    {Array.from({ length: 14 }).map((_, idx) => {
+                      const jugador = titulares[idx];
+                      const esMiFila = jugador?.id === usuarioAuth.uid;
+                      const puedeBajarlo = jugador && (esMiFila || esAdminOMaster);
+
+                      return (
+                        <div
+                          key={idx}
+                          className={`px-4 py-2.5 flex items-center justify-between ${
+                            esMiFila ? 'bg-emerald-50/60' : 'hover:bg-slate-50/60'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3">
+                            <span
+                              className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
+                                jugador ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-400'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            {jugador ? (
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-medium text-slate-800 text-sm">
+                                  {nombreCompleto(jugador)}{' '}
+                                  {esMiFila && <span className="text-emerald-700 font-bold">(Vos)</span>}
+                                </span>
+                                <BadgePosicion posicion={jugador.posicion} />
+                                <span className="text-[11px] text-slate-400">
+                                  #{rankingMap[jugador.id]} ({jugador.puntos || 0} pts)
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400 text-sm italic">Lugar disponible</span>
+                            )}
+                          </div>
+
+                          {puedeBajarlo && (
+                            <button
+                              onClick={() => darDeBajaPorId(jugador.id)}
+                              className="text-xs text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg font-medium flex items-center gap-1 transition shrink-0"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" /> Bajar
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* SUPLENTES */}
+                {suplentes.length > 0 && (
+                  <div className="bg-white rounded-2xl shadow-sm border border-amber-200 overflow-hidden">
+                    <div className="px-4 py-3 bg-amber-50 border-b border-amber-200">
+                      <h3 className="font-bold text-amber-900 text-sm">Lista de Espera / Suplentes ({suplentes.length})</h3>
+                    </div>
+                    <div className="divide-y divide-amber-100">
+                      {suplentes.map((jugador, idx) => {
+                        const esMiFila = jugador.id === usuarioAuth.uid;
+                        const puedeBajarlo = esMiFila || esAdminOMaster;
+                        return (
+                          <div key={jugador.id} className="px-4 py-2.5 flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-xs font-bold flex items-center justify-center">
+                                S{idx + 1}
+                              </span>
+                              <span className="font-medium text-slate-800 text-sm">{nombreCompleto(jugador)}</span>
+                              <BadgePosicion posicion={jugador.posicion} />
+                            </div>
+                            {puedeBajarlo && (
+                              <button
+                                onClick={() => darDeBajaPorId(jugador.id)}
+                                className="text-xs text-rose-600 hover:bg-rose-50 px-2.5 py-1 rounded-lg font-medium flex items-center gap-1"
+                              >
+                                <UserMinus className="w-3.5 h-3.5" /> Bajar
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* ACCESO DIRECTO AL ÚLTIMO PARTIDO JUGADO */}
+                {historial.length > 0 && (
+                  <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="bg-slate-100 p-2 rounded-xl text-slate-600">
+                        <History className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-slate-800">Último partido: {historial[0].fecha}</p>
+                        <p className="text-[11px] text-slate-500">
+                          Resultado:{' '}
+                          <strong className="text-slate-700">
+                            {historial[0].resultado === 'A'
+                              ? 'Ganó Equipo A'
+                              : historial[0].resultado === 'B'
+                              ? 'Ganó Equipo B'
+                              : 'Empate'}
+                          </strong>
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setVistaFechaId(historial[0].id)}
+                      className="text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition shrink-0"
+                    >
+                      Ver equipos
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* VISTA B: DETALLE DE PARTIDO ANTERIOR (HISTORIAL EN CALENDARIO) */}
+            {vistaFechaId !== 'proximo' && partidoHistoricoSeleccionado && (
+              <div className="space-y-4">
+                <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+                  <div className="flex items-start justify-between gap-2 flex-wrap">
+                    <div>
+                      <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">
+                        Partido Finalizado · Historial
+                      </span>
+                      <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1.5">
+                        {partidoHistoricoSeleccionado.fecha}
+                      </h2>
+                      {partidoHistoricoSeleccionado.cancha && (
+                        <p className="text-slate-500 text-xs flex items-center gap-1.5 mt-0.5">
+                          <MapPin className="w-3.5 h-3.5" />
+                          {partidoHistoricoSeleccionado.cancha}
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setVistaFechaId('proximo')}
+                      className="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl transition"
+                    >
+                      Ir al Próximo Partido
+                    </button>
+                  </div>
+
+                  {/* BANNER DE RESULTADO (SIN GOLES, SOLO GANADOR O EMPATE) */}
+                  <div
+                    className={`rounded-xl p-3.5 text-center font-extrabold text-sm sm:text-base border ${
+                      partidoHistoricoSeleccionado.resultado === 'A'
+                        ? 'bg-blue-50 text-blue-900 border-blue-200'
+                        : partidoHistoricoSeleccionado.resultado === 'B'
+                        ? 'bg-rose-50 text-rose-900 border-rose-200'
+                        : 'bg-slate-100 text-slate-800 border-slate-300'
+                    }`}
+                  >
+                    {partidoHistoricoSeleccionado.resultado === 'A' && '🏆 Resultado: Ganó Equipo A (Claro)'}
+                    {partidoHistoricoSeleccionado.resultado === 'B' && '🏆 Resultado: Ganó Equipo B (Oscuro)'}
+                    {partidoHistoricoSeleccionado.resultado === 'Empate' && '🤝 Resultado: Partido Empatado'}
+                  </div>
+                </div>
+
+                {/* FORMACIONES QUE JUGARON ESE DÍA */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* EQUIPO A HISTÓRICO */}
+                  <div
+                    className={`bg-white rounded-2xl shadow-sm border-2 overflow-hidden ${
+                      partidoHistoricoSeleccionado.resultado === 'A' ? 'border-blue-500' : 'border-blue-200'
+                    }`}
+                  >
+                    <div className="bg-blue-600 text-white px-4 py-3 flex items-center justify-between">
+                      <h3 className="font-bold text-sm sm:text-base">Equipo A (Claro)</h3>
+                      <span className="text-xs bg-blue-700 px-2.5 py-0.5 rounded-full font-bold">
+                        {partidoHistoricoSeleccionado.resultado === 'A'
+                          ? 'GANADOR (+3 pts)'
+                          : partidoHistoricoSeleccionado.resultado === 'Empate'
+                          ? 'EMPATE (+1 pt)'
+                          : '0 pts'}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {(partidoHistoricoSeleccionado.equipoA || []).map((j, idx) => {
+                        const nombre = typeof j === 'string' ? j : j.nombre;
+                        const pos = typeof j === 'string' ? null : j.posicion;
+                        return (
+                          <div key={idx} className="px-4 py-2.5 flex items-center justify-between text-sm">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-blue-600 w-4">{idx + 1}.</span>
+                              <span className="font-medium text-slate-800">{nombre}</span>
+                            </div>
+                            {pos && <BadgePosicion posicion={pos} />}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* EQUIPO B HISTÓRICO */}
+                  <div
+                    className={`bg-white rounded-2xl shadow-sm border-2 overflow-hidden ${
+                      partidoHistoricoSeleccionado.resultado === 'B' ? 'border-rose-500' : 'border-rose-200'
+                    }`}
+                  >
+                    <div className="bg-rose-600 text-white px-4 py-3 flex items-center justify-between">
+                      <h3 className="font-bold text-sm sm:text-base">Equipo B (Oscuro)</h3>
+                      <span className="text-xs bg-rose-700 px-2.5 py-0.5 rounded-full font-bold">
+                        {partidoHistoricoSeleccionado.resultado === 'B'
+                          ? 'GANADOR (+3 pts)'
+                          : partidoHistoricoSeleccionado.resultado === 'Empate'
+                          ? 'EMPATE (+1 pt)'
+                          : '0 pts'}
+                      </span>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {(partidoHistoricoSeleccionado.equipoB || []).map((j, idx) => {
+                        const nombre = typeof j === 'string' ? j : j.nombre;
+                        const pos = typeof j === 'string' ? null : j.posicion;
+                        return (
+                          <div key={idx} className="px-4 py-2.5 flex items-center justify-between text-sm">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-bold text-rose-600 w-4">{idx + 1}.</span>
+                              <span className="font-medium text-slate-800">{nombre}</span>
+                            </div>
+                            {pos && <BadgePosicion posicion={pos} />}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
@@ -1379,7 +1694,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* CARGAR RESULTADO (SOLO ADMIN / MASTER) */}
+            {/* CARGAR RESULTADO */}
             {esAdminOMaster && equipoA.length > 0 && equipoB.length > 0 && (
               <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-md space-y-3">
                 <div className="flex items-center gap-2">
@@ -1387,7 +1702,7 @@ export default function App() {
                   <h3 className="font-bold text-base">Cargar Resultado y Sumar Puntos</h3>
                 </div>
                 <p className="text-slate-300 text-xs">
-                  Suma +3 pts al ganador, +1 pt por empate y +1 PJ a los {equipoA.length + equipoB.length} jugadores.
+                  Marcá quién ganó o si empataron. Suma +3 pts al ganador, +1 pt por empate y guarda la formación en el historial.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <button
@@ -1416,132 +1731,93 @@ export default function App() {
 
         {/* ================= TAB 3: TABLA ANUAL ================= */}
         {activeTab === 'tabla' && (
-          <>
-            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-              <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                <div>
-                  <h2 className="font-bold text-slate-800 text-base">Tabla Anual de Posiciones</h2>
-                  <p className="text-xs text-slate-500">Victoria: 3 pts · Empate: 1 pt · Derrota: 0 pts</p>
-                </div>
-                {esMaster && (
+          <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h2 className="font-bold text-slate-800 text-base">Tabla Anual de Posiciones</h2>
+                <p className="text-xs text-slate-500">Victoria: 3 pts · Empate: 1 pt · Derrota: 0 pts</p>
+              </div>
+              {esMaster && (
+                <button
+                  onClick={() => setConfirmarReset(true)}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Cerrar Año
+                </button>
+              )}
+            </div>
+
+            {confirmarReset && esMaster && (
+              <div className="bg-rose-50 border-b border-rose-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+                <p className="text-xs text-rose-900 font-medium">
+                  ¿Seguro que querés reiniciar todos los puntajes a 0 para arrancar una nueva temporada?
+                </p>
+                <div className="flex gap-2 shrink-0">
                   <button
-                    onClick={() => setConfirmarReset(true)}
-                    className="flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg transition"
+                    onClick={() => setConfirmarReset(false)}
+                    className="px-3 py-1.5 bg-white text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Cerrar Año
+                    Cancelar
                   </button>
-                )}
-              </div>
-
-              {confirmarReset && esMaster && (
-                <div className="bg-rose-50 border-b border-rose-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <p className="text-xs text-rose-900 font-medium">
-                    ¿Seguro que querés reiniciar todos los puntajes a 0 para arrancar una nueva temporada?
-                  </p>
-                  <div className="flex gap-2 shrink-0">
-                    <button
-                      onClick={() => setConfirmarReset(false)}
-                      className="px-3 py-1.5 bg-white text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      onClick={reiniciarTemporada}
-                      className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs font-semibold"
-                    >
-                      Sí, reiniciar
-                    </button>
-                  </div>
+                  <button
+                    onClick={reiniciarTemporada}
+                    className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs font-semibold"
+                  >
+                    Sí, reiniciar
+                  </button>
                 </div>
-              )}
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100/80 text-slate-500 text-[11px] uppercase tracking-wider border-b border-slate-200">
-                      <th className="py-2.5 pl-4 pr-2 w-10">#</th>
-                      <th className="py-2.5 px-2">Jugador</th>
-                      <th className="py-2.5 px-2 text-center font-bold text-slate-800">PTS</th>
-                      <th className="py-2.5 px-2 text-center">PJ</th>
-                      <th className="py-2.5 px-2 text-center text-emerald-700">PG</th>
-                      <th className="py-2.5 px-2 text-center">PE</th>
-                      <th className="py-2.5 px-2 text-center text-rose-600">PP</th>
-                      <th className="py-2.5 pl-2 pr-4 text-right">% Ef.</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-sm">
-                    {tablaOrdenada.map((j, index) => {
-                      const efectividad = j.pj > 0 ? Math.round((j.puntos / (j.pj * 3)) * 100) : 0;
-                      let medalla = null;
-                      if (index === 0 && j.puntos > 0) medalla = '🥇';
-                      if (index === 1 && j.puntos > 0) medalla = '🥈';
-                      if (index === 2 && j.puntos > 0) medalla = '🥉';
-
-                      return (
-                        <tr key={j.id} className={index === 0 && j.puntos > 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
-                          <td className="py-3 pl-4 pr-2 font-bold text-slate-500">{medalla || index + 1}</td>
-                          <td className="py-3 px-2">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-semibold text-slate-800">{nombreCompleto(j)}</span>
-                              <BadgePosicion posicion={j.posicion} />
-                            </div>
-                          </td>
-                          <td className="py-3 px-2 text-center font-extrabold text-emerald-700 text-base">
-                            {j.puntos || 0}
-                          </td>
-                          <td className="py-3 px-2 text-center text-slate-600">{j.pj || 0}</td>
-                          <td className="py-3 px-2 text-center font-medium text-emerald-600">{j.pg || 0}</td>
-                          <td className="py-3 px-2 text-center text-slate-500">{j.pe || 0}</td>
-                          <td className="py-3 px-2 text-center text-rose-500">{j.pp || 0}</td>
-                          <td className="py-3 pl-2 pr-4 text-right text-xs font-medium text-slate-500">
-                            {efectividad}%
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
               </div>
-            </div>
+            )}
 
-            {/* HISTORIAL */}
-            <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
-              <h3 className="font-bold text-slate-800 text-sm">Historial de Partidos Jugados</h3>
-              {historial.length === 0 ? (
-                <p className="text-xs text-slate-400">Todavía no hay fechas cerradas.</p>
-              ) : (
-                <div className="space-y-2.5">
-                  {historial.map((h) => (
-                    <div key={h.id} className="border border-slate-200 rounded-xl p-3 text-xs space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-slate-700">{h.fecha}</span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-bold ${
-                            h.resultado === 'A'
-                              ? 'bg-blue-100 text-blue-800'
-                              : h.resultado === 'B'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-slate-200 text-slate-800'
-                          }`}
-                        >
-                          {h.resultado === 'A' ? 'Ganó Equipo A' : h.resultado === 'B' ? 'Ganó Equipo B' : 'Empate'}
-                        </span>
-                      </div>
-                      <p className="text-slate-500">
-                        <strong className="text-blue-700">A:</strong>{' '}
-                        {(h.equipoA || []).map((x) => (typeof x === 'string' ? x : x.nombre)).join(', ')}
-                      </p>
-                      <p className="text-slate-500">
-                        <strong className="text-rose-700">B:</strong>{' '}
-                        {(h.equipoB || []).map((x) => (typeof x === 'string' ? x : x.nombre)).join(', ')}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-100/80 text-slate-500 text-[11px] uppercase tracking-wider border-b border-slate-200">
+                    <th className="py-2.5 pl-4 pr-2 w-10">#</th>
+                    <th className="py-2.5 px-2">Jugador</th>
+                    <th className="py-2.5 px-2 text-center font-bold text-slate-800">PTS</th>
+                    <th className="py-2.5 px-2 text-center">PJ</th>
+                    <th className="py-2.5 px-2 text-center text-emerald-700">PG</th>
+                    <th className="py-2.5 px-2 text-center">PE</th>
+                    <th className="py-2.5 px-2 text-center text-rose-600">PP</th>
+                    <th className="py-2.5 pl-2 pr-4 text-right">% Ef.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {tablaOrdenada.map((j, index) => {
+                    const efectividad = j.pj > 0 ? Math.round((j.puntos / (j.pj * 3)) * 100) : 0;
+                    let medalla = null;
+                    if (index === 0 && j.puntos > 0) medalla = '🥇';
+                    if (index === 1 && j.puntos > 0) medalla = '🥈';
+                    if (index === 2 && j.puntos > 0) medalla = '🥉';
+
+                    return (
+                      <tr key={j.id} className={index === 0 && j.puntos > 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
+                        <td className="py-3 pl-4 pr-2 font-bold text-slate-500">{medalla || index + 1}</td>
+                        <td className="py-3 px-2">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-slate-800">{nombreCompleto(j)}</span>
+                            <BadgePosicion posicion={j.posicion} />
+                          </div>
+                        </td>
+                        <td className="py-3 px-2 text-center font-extrabold text-emerald-700 text-base">
+                          {j.puntos || 0}
+                        </td>
+                        <td className="py-3 px-2 text-center text-slate-600">{j.pj || 0}</td>
+                        <td className="py-3 px-2 text-center font-medium text-emerald-600">{j.pg || 0}</td>
+                        <td className="py-3 px-2 text-center text-slate-500">{j.pe || 0}</td>
+                        <td className="py-3 px-2 text-center text-rose-500">{j.pp || 0}</td>
+                        <td className="py-3 pl-2 pr-4 text-right text-xs font-medium text-slate-500">
+                          {efectividad}%
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-          </>
+          </div>
         )}
 
         {/* ================= TAB 4: PLANTEL Y ROLES ================= */}
@@ -1593,7 +1869,6 @@ export default function App() {
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {/* SELECTOR DE ROL VISIBLE SOLO PARA MASTER */}
                         {esMaster && j.rol !== 'master' && (
                           <select
                             value={j.rol || 'jugador'}
