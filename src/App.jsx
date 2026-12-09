@@ -4,7 +4,8 @@ import {
   Shuffle, Sparkles, UserPlus, UserMinus, RotateCcw,
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
   ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon,
-  Plus, Trash2, DollarSign, ArrowUp, ArrowDown, ArrowLeftRight, Search, Phone, MessageCircle
+  Plus, Trash2, DollarSign, ArrowUp, ArrowDown, ArrowLeftRight, Search, Phone, MessageCircle,
+  HelpCircle, Compass
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
@@ -196,6 +197,10 @@ export default function App() {
   const [historialExpandidoId, setHistorialExpandidoId] = useState(null);
   const [busquedaPlantel, setBusquedaPlantel] = useState('');
 
+  // Guía / Tour interactivo de bienvenida y roles
+  const [guiaAbierta, setGuiaAbierta] = useState(false);
+  const [pasoGuia, setPasoGuia] = useState(0);
+
   // Login / Registro
   const [modoRegistro, setModoRegistro] = useState(false);
   const [authUsuario, setAuthUsuario] = useState('');
@@ -293,7 +298,6 @@ export default function App() {
       setJugadores(lista);
     });
 
-    // Ahora permite 0 partidos activos si fueron cancelados o finalizados
     const unsubPartidosActivos = onSnapshot(collection(db, 'partidos_activos'), (snapshot) => {
       const lista = snapshot.docs
         .map((d) => ({ id: d.id, ...d.data() }))
@@ -336,6 +340,163 @@ export default function App() {
   const miRol = miPerfil?.rol || 'jugador';
   const esMaster = miRol === 'master';
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
+
+  // --- PASOS DE LA GUÍA INTERACTIVA SEGÚN EL ROL ---
+  const pasosDeLaGuia = useMemo(() => {
+    const pasosBase = [
+      {
+        tab: 'fecha',
+        badge: 'Paso 1 · Bienvenida',
+        titulo: `¡Bienvenido a ${configGrupo.nombreGrupo}!`,
+        descripcion:
+          'Esta guía rápida te muestra dónde encontrar cada dato de los partidos semanales. Podés volver a abrirla cuando quieras tocando el botón "?" arriba a la derecha.',
+        puntos: [
+          'Fecha: convocatorias abiertas para anotarte o bajarte.',
+          'Equipos: formaciones armadas antes de jugar.',
+          'Tabla: ranking anual de puntos y efectividad.',
+          'Historial y Plantel: partidos pasados y fichas del grupo.',
+        ],
+      },
+      {
+        tab: 'fecha',
+        badge: 'Paso 2 · Convocatoria (Solapa Fecha)',
+        titulo: 'Cómo anotarte y ver los datos de la cancha',
+        descripcion:
+          'En la solapa Fecha ves el día, horario, complejo y el enlace directo a Google Maps para llegar.',
+        puntos: [
+          'Si se cargó el valor total de la cancha, vas a ver el monto exacto dividido por jugador.',
+          'Tocá el botón verde "Anotarme" para entrar entre los titulares (si se llena el cupo, pasás automático a Suplentes).',
+          'Si surge un imprevisto, tocá "Darse de baja" y el primer suplente sube solo.',
+        ],
+      },
+      {
+        tab: 'equipos',
+        badge: 'Paso 3 · Formaciones (Solapa Equipos)',
+        titulo: 'Dónde ver cómo quedaron armados los equipos',
+        descripcion:
+          'Antes de cada partido, acá vas a ver los dos equipos confirmados: Equipo A (Claro) y Equipo B (Oscuro).',
+        puntos: [
+          'Los equipos se arman equilibrando posiciones (Arquero, Defensor, Medio, Delantero) y puntaje de la tabla.',
+          'En la cabecera de cada equipo ves el total de puntos acumulados y el promedio de edad.',
+        ],
+      },
+      {
+        tab: 'tabla',
+        badge: 'Paso 4 · Estadísticas (Solapa Tabla)',
+        titulo: 'Tabla anual de posiciones',
+        descripcion:
+          'Acá se acumulan los resultados de todo el año para definir al campeón de la temporada.',
+        puntos: [
+          'Victoria: +3 puntos · Empate: +1 punto · Derrota: 0 puntos.',
+          'Podés ver Partidos Jugados (PJ), Ganados (PG), Empatados (PE), Perdidos (PP) y % de Efectividad.',
+        ],
+      },
+      {
+        tab: 'historial',
+        badge: 'Paso 5 · Archivo (Solapa Historial)',
+        titulo: 'Resultados y formaciones de fechas anteriores',
+        descripcion:
+          'Cada vez que finaliza un partido, queda guardado en esta pestaña con paginación para que nunca se haga eterna.',
+        puntos: [
+          'Tocá "Ver equipos" en cualquier fecha pasada para revisar quiénes jugaron en cada lado y quién ganó.',
+        ],
+      },
+      {
+        tab: 'plantel',
+        badge: 'Paso 6 · Tu Perfil (Solapa Plantel)',
+        titulo: 'Editá tu ficha y contactá compañeros',
+        descripcion:
+          'En Plantel están todos los jugadores registrados. Cada uno puede editar únicamente su propia ficha.',
+        puntos: [
+          'Desde "Mi Ficha" (arriba) o el lápiz junto a tu nombre podés cambiar tu foto de perfil, posición preferida y teléfono.',
+          'Si cargás tu teléfono (opcional), tus compañeros tienen un botón directo para invitarte por WhatsApp.',
+        ],
+      },
+    ];
+
+    if (esAdminOMaster) {
+      pasosBase.push(
+        {
+          tab: 'fecha',
+          badge: `Guía ${miRol.toUpperCase()} · Paso 7`,
+          esAdminStep: true,
+          titulo: 'Cómo crear y configurar un partido (Admin / Master)',
+          descripcion:
+            'Tenés permisos de organización para abrir convocatorias nuevas o editar las existentes desde la solapa Fecha.',
+          puntos: [
+            'Tocá "+ Nuevo Partido" (o "Abrir Nueva Convocatoria" si no hay ninguno activo) para crear un partido nuevo o uno en paralelo (ej. Jueves y Sábado).',
+            'Completá: Tipo de cancha (Fútbol 5, 6, 7, 8 u 11 para definir el cupo automático), Día exacto, Hora, Valor total de la cancha ($), Nombre del predio y el link de Google Maps.',
+            'Con el ícono del lápiz (✎) editás esos datos en cualquier momento, con el tacho (🗑) cancelás la convocatoria, y desde el panel violeta podés sumar o bajar a cualquier jugador manualmente.',
+          ],
+        },
+        {
+          tab: 'equipos',
+          badge: `Guía ${miRol.toUpperCase()} · Paso 8`,
+          esAdminStep: true,
+          titulo: 'Cómo armar los equipos y cargar el resultado',
+          descripcion:
+            'En la solapa Equipos tenés el panel de control completo para organizar el partido y cerrar la fecha.',
+          puntos: [
+            'Usá "Armado Parejo (Posición + Puntos)" para equilibrar arqueros y punteros, o "Mezclar al Azar" para sortear.',
+            'Podés mover jugadores entre Equipo A y B con los botones ⇄ A / ⇄ B, o subir/bajar puestos con ↑ / ↓.',
+            'Al terminar el partido, bajá hasta el recuadro negro "Cargar Resultado y Sumar Puntos" y tocá Ganó Equipo A, Empate o Ganó Equipo B: eso actualiza la Tabla y guarda el partido en el Historial.',
+          ],
+        }
+      );
+    }
+
+    if (esMaster) {
+      pasosBase.push({
+        tab: 'plantel',
+        badge: 'Guía MASTER · Paso 9',
+        esAdminStep: true,
+        titulo: 'Funciones exclusivas de Master',
+        descripcion:
+          'Como creador del grupo tenés tres controles adicionales sobre toda la aplicación:',
+        puntos: [
+          'Asignar Admins: en la solapa Plantel tenés un desplegable junto a cada jugador para darle o quitarle el rol "Admin".',
+          'Identidad del grupo: tocá el botón amarillo "Logo" arriba para cambiar el escudo o el nombre del torneo.',
+          'Cierre de temporada: en la solapa Tabla tenés el botón "Cerrar Año" para reiniciar todos los puntajes a 0 en enero.',
+        ],
+      });
+    }
+
+    return pasosBase;
+  }, [configGrupo.nombreGrupo, esAdminOMaster, esMaster, miRol]);
+
+  // Disparar automáticamente la guía la primera vez que entra este usuario
+  useEffect(() => {
+    if (!usuarioAuth || !miPerfil) return;
+    const storageKey = `guia_vista_v1_${usuarioAuth.uid}_${miRol}`;
+    const yaLaVio = localStorage.getItem(storageKey);
+    if (!yaLaVio) {
+      setPasoGuia(0);
+      setActiveTab('fecha');
+      setGuiaAbierta(true);
+    }
+  }, [usuarioAuth, miPerfil, miRol]);
+
+  const abrirGuiaManualmente = () => {
+    setPasoGuia(0);
+    setActiveTab(pasosDeLaGuia[0]?.tab || 'fecha');
+    setGuiaAbierta(true);
+  };
+
+  const cerrarGuia = () => {
+    if (usuarioAuth) {
+      localStorage.setItem(`guia_vista_v1_${usuarioAuth.uid}_${miRol}`, 'true');
+    }
+    setGuiaAbierta(false);
+  };
+
+  const irAPasoGuia = (nuevoIndice) => {
+    if (nuevoIndice < 0 || nuevoIndice >= pasosDeLaGuia.length) return;
+    setPasoGuia(nuevoIndice);
+    const tabDestino = pasosDeLaGuia[nuevoIndice]?.tab;
+    if (tabDestino) {
+      setActiveTab(tabDestino);
+    }
+  };
 
   // --- PARTIDO ACTIVO SELECCIONADO ---
   const partido = useMemo(() => {
@@ -644,7 +805,7 @@ export default function App() {
     return tablaFiltrada.slice(inicio, inicio + ITEMS_POR_PAGINA_TABLA);
   }, [tablaFiltrada, paginaTabla]);
 
-  // --- PLANTEL FILTRADO POR BÚSQUEDA (NOMBRE, USUARIO O TELÉFONO) ---
+  // --- PLANTEL FILTRADO ---
   const plantelFiltrado = useMemo(() => {
     const q = busquedaPlantel.trim().toLowerCase();
     const ordenados = [...jugadores].sort((a, b) => nombreCompleto(a).localeCompare(nombreCompleto(b)));
@@ -1104,7 +1265,6 @@ export default function App() {
       timestamp: Date.now(),
     });
 
-    // Al cerrar el partido, se quita de partidos_activos (si quieren abrir el próximo jueves, se crea o se abre uno nuevo)
     batch.delete(doc(db, 'partidos_activos', partido.id));
 
     await batch.commit();
@@ -1459,6 +1619,7 @@ export default function App() {
       : partido.fecha
     : '';
   const enlaceMapsActual = partido ? construirUrlMaps(partido.cancha, partido.ubicacionMaps) : null;
+  const pasoActualObj = pasosDeLaGuia[pasoGuia] || pasosDeLaGuia[0];
 
   // --- APLICACIÓN PRINCIPAL ---
   return (
@@ -1507,6 +1668,17 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* BOTÓN PARA ABRIR LA GUÍA INTERACTIVA EN CUALQUIER MOMENTO */}
+            <button
+              type="button"
+              onClick={abrirGuiaManualmente}
+              className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition"
+              title="Ver guía de uso de la app"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
+              <span className="hidden sm:inline">Guía</span>
+            </button>
+
             {esMaster && (
               <button
                 onClick={abrirModalLogo}
@@ -1630,7 +1802,6 @@ export default function App() {
                 Cargando convocatorias...
               </div>
             ) : !partido ? (
-              /* ESTADO VACÍO: SIN CONVOCATORIAS EN CURSO */
               <div className="bg-white rounded-2xl p-8 shadow-sm border border-slate-200 text-center space-y-4">
                 <div className="w-14 h-14 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mx-auto">
                   <Calendar className="w-7 h-7" />
@@ -1822,7 +1993,6 @@ export default function App() {
                             <Edit3 className="w-4 h-4" />
                           </button>
 
-                          {/* AHORA SE PUEDE CANCELAR INCLUSO SI ES EL ÚNICO PARTIDO */}
                           <button
                             onClick={() => setConfirmarEliminarPartido(true)}
                             className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
@@ -2822,7 +2992,6 @@ export default function App() {
                 </p>
               </div>
 
-              {/* BUSCADOR DE CONTACTOS / JUGADORES */}
               <div className="relative">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -2854,7 +3023,6 @@ export default function App() {
                         esMio ? 'bg-emerald-50/50' : 'hover:bg-slate-50'
                       }`}
                     >
-                      {/* COLUMNA IZQUIERDA CON min-w-0 PARA EVITAR DESBORDAMIENTO EN CELULAR */}
                       <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                         <AvatarJugador jugador={j} size="md" />
                         <div className="space-y-1 min-w-0 flex-1">
@@ -2867,7 +3035,10 @@ export default function App() {
                           </div>
 
                           <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap min-w-0">
-                            <span className="truncate max-w-[165px] sm:max-w-[260px]" title={`@${j.usuario || extraerUsuarioCorto(j.email)}`}>
+                            <span
+                              className="truncate max-w-[165px] sm:max-w-[260px]"
+                              title={`@${j.usuario || extraerUsuarioCorto(j.email)}`}
+                            >
                               @{j.usuario || extraerUsuarioCorto(j.email)}
                             </span>
                             <span>·</span>
@@ -2880,7 +3051,6 @@ export default function App() {
                             )}
                           </div>
 
-                          {/* TELÉFONO / ACCESO DIRECTO WHATSAPP */}
                           {j.telefono && (
                             <div className="pt-0.5 flex items-center gap-2 flex-wrap">
                               <span className="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
@@ -2905,7 +3075,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* COLUMNA DERECHA FIJA (NUNCA SE EMPUJA FUERA DE PANTALLA) */}
                       <div className="flex items-center gap-1.5 shrink-0">
                         {esMaster && j.rol !== 'master' && (
                           <select
@@ -2937,6 +3106,115 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* ================= MODAL DE GUÍA INTERACTIVA (ONBOARDING + AYUDA) ================= */}
+      {guiaAbierta && pasoActualObj && (
+        <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in duration-200">
+            {/* CABECERA DEL TOUR */}
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
+                  pasoActualObj.esAdminStep
+                    ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
+                    : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                }`}
+              >
+                <Compass className="w-3.5 h-3.5" />
+                {pasoActualObj.badge}
+              </span>
+
+              <button
+                type="button"
+                onClick={cerrarGuia}
+                className="text-xs font-semibold text-slate-400 hover:text-slate-700 px-2 py-1 rounded-lg"
+              >
+                Omitir guía ✕
+              </button>
+            </div>
+
+            {/* CONTENIDO DEL PASO */}
+            <div className="space-y-2.5">
+              <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-snug">
+                {pasoActualObj.titulo}
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {pasoActualObj.descripcion}
+              </p>
+
+              <div className="bg-slate-50 border border-slate-200/80 rounded-2xl p-3.5 space-y-2">
+                {pasoActualObj.puntos.map((punto, idx) => (
+                  <div key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-relaxed">
+                    <CheckCircle2
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        pasoActualObj.esAdminStep ? 'text-indigo-600' : 'text-emerald-600'
+                      }`}
+                    />
+                    <span>{punto}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* INDICADOR DE PROGRESO (PUNTITOS) */}
+            <div className="flex items-center justify-center gap-1.5 pt-1">
+              {pasosDeLaGuia.map((p, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => irAPasoGuia(idx)}
+                  className={`h-2 rounded-full transition-all ${
+                    idx === pasoGuia
+                      ? p.esAdminStep
+                        ? 'w-6 bg-indigo-600'
+                        : 'w-6 bg-emerald-600'
+                      : 'w-2 bg-slate-300 hover:bg-slate-400'
+                  }`}
+                  title={`Ir al paso ${idx + 1}`}
+                />
+              ))}
+            </div>
+
+            {/* BOTONES DE NAVEGACIÓN DEL TOUR */}
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => irAPasoGuia(pasoGuia - 1)}
+                disabled={pasoGuia === 0}
+                className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-xs sm:text-sm font-semibold hover:bg-slate-50 disabled:opacity-35 transition"
+              >
+                ← Anterior
+              </button>
+
+              <span className="text-xs text-slate-400 font-medium">
+                {pasoGuia + 1} / {pasosDeLaGuia.length}
+              </span>
+
+              {pasoGuia < pasosDeLaGuia.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={() => irAPasoGuia(pasoGuia + 1)}
+                  className={`px-5 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold transition shadow-sm ${
+                    pasosDeLaGuia[pasoGuia + 1]?.esAdminStep
+                      ? 'bg-indigo-600 hover:bg-indigo-700'
+                      : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
+                >
+                  Siguiente →
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={cerrarGuia}
+                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold transition shadow-sm"
+                >
+                  ¡Entendido, empezar!
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL CREAR NUEVO PARTIDO (ADMIN / MASTER) */}
       {modalNuevoPartidoAbierto && esAdminOMaster && (
