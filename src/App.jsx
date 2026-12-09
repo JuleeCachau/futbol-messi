@@ -19,7 +19,7 @@ import {
   sendPasswordResetEmail,
   updatePassword,
   sendEmailVerification,
-  updateEmail
+  verifyBeforeUpdateEmail
 } from 'firebase/auth';
 import { db, auth } from './firebase';
 
@@ -395,11 +395,13 @@ export default function App() {
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
   const temporadaActualNum = Number(configGrupo.temporadaActual) || 1;
 
-  // Sincronizar automáticamente mailVerified si el usuario verificó su correo en Firebase Auth
+  // Sincronizar automáticamente mailVerificado si el usuario verificó su correo en Firebase Auth
   useEffect(() => {
     if (!usuarioAuth || !miPerfil) return;
-    if (usuarioAuth.emailVerified && !miPerfil.mailVerificado) {
+    if (usuarioAuth.emailVerified && (!miPerfil.mailVerificado || miPerfil.email !== usuarioAuth.email)) {
       updateDoc(doc(db, 'jugadores', usuarioAuth.uid), {
+        email: usuarioAuth.email,
+        mail: esEmailReal(usuarioAuth.email) ? usuarioAuth.email : miPerfil.mail || '',
         mailVerificado: true,
       }).catch(() => {});
     }
@@ -764,8 +766,6 @@ export default function App() {
           return;
         }
 
-        // Si cargó mail real, registramos en Firebase Auth con ese mail real para permitir verificación y recupero;
-        // si no cargó mail, usamos <usuario>@futbolmessi.app
         const emailParaAuth = mailLimpio ? mailLimpio : `${usuarioLimpio}@futbolmessi.app`;
 
         const cred = await createUserWithEmailAndPassword(auth, emailParaAuth, authPassword);
@@ -795,11 +795,9 @@ export default function App() {
 
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
-        // LOGIN: acepta tanto Usuario como Mail
         const entrada = authLoginInput.trim().toLowerCase();
         let emailParaLogin = normalizarEmailAuth(entrada);
 
-        // Si escribió un usuario (sin @), buscamos en Firestore si tiene asociado un mail real en Auth
         if (!entrada.includes('@')) {
           try {
             const qUser = query(collection(db, 'jugadores'), where('usuario', '==', entrada));
@@ -830,7 +828,6 @@ export default function App() {
             return;
           }
 
-          // Migración silenciosa para cuentas creadas previamente con email en el campo usuario
           const mailDetectado = obtenerMailRealDeJugador(data, cred.user);
           if (mailDetectado && !data.mail) {
             await updateDoc(docRef, {
@@ -1097,7 +1094,6 @@ export default function App() {
   }, [temporadaActualNum, temporadasArchivadas, historial]);
 
   // --- PERMISOS DE EDICIÓN DE FICHA ---
-  // Jugador: solo su propia línea | Admin y Master: en todas las líneas
   const puedeEditarFicha = (jugadorId) => {
     if (!usuarioAuth) return false;
     return usuarioAuth.uid === jugadorId || esAdminOMaster;
@@ -1141,7 +1137,6 @@ export default function App() {
 
     setGuardandoFicha(true);
     try {
-      const esMiPropiaFicha = usuarioAuth && jugadorEditandoId === usuarioAuth.uid;
       const jugActual = getJugador(jugadorEditandoId);
       const mailAnterior = obtenerMailRealDeJugador(jugActual, usuarioAuth);
       const cambioMail = mailLimpio !== mailAnterior;
@@ -1161,16 +1156,6 @@ export default function App() {
         payload.mailVerificado = false;
       }
 
-      // Si es el propio usuario y actualizó/agregó un mail real, lo sincronizamos también en Firebase Auth
-      if (esMiPropiaFicha && mailLimpio && cambioMail && auth.currentUser) {
-        try {
-          await updateEmail(auth.currentUser, mailLimpio);
-          payload.email = mailLimpio;
-        } catch {
-          // Si Auth pide relogin reciente para cambiar el email de acceso, igual guardamos el mail en su ficha
-        }
-      }
-
       await updateDoc(doc(db, 'jugadores', jugadorEditandoId), payload);
       mostrarNotif('Ficha actualizada correctamente');
       setModalEditarAbierto(false);
@@ -1182,7 +1167,7 @@ export default function App() {
     }
   };
 
-  // --- VERIFICADOR DE MAIL EN "MI FICHA" ---
+  // --- VERIFICADOR DE MAIL EN "MI FICHA" CON verifyBeforeUpdateEmail ---
   const enviarCorreoVerificacionMail = async () => {
     if (!auth.currentUser || jugadorEditandoId !== usuarioAuth?.uid) return;
     const mailLimpio = formMail.trim().toLowerCase();
@@ -1194,18 +1179,19 @@ export default function App() {
     setEnviandoVerificacion(true);
     setMensajeVerificacionMail('');
     try {
-      // Si el email en Auth todavía era @futbolmessi.app, lo actualizamos al mail real antes de verificar
-      if (auth.currentUser.email !== mailLimpio) {
-        await updateEmail(auth.currentUser, mailLimpio);
-        await updateDoc(doc(db, 'jugadores', auth.currentUser.uid), {
-          mail: mailLimpio,
-          email: mailLimpio,
-          mailVerificado: false,
-        });
+      await updateDoc(doc(db, 'jugadores', auth.currentUser.uid), {
+        mail: mailLimpio,
+        mailVerificado: false,
+      });
+
+      if (auth.currentUser.email === mailLimpio) {
+        await sendEmailVerification(auth.currentUser);
+      } else {
+        await verifyBeforeUpdateEmail(auth.currentUser, mailLimpio);
       }
-      await sendEmailVerification(auth.currentUser);
+
       setMensajeVerificacionMail(
-        `✅ Te enviamos un correo de verificación a ${mailLimpio}. Abrí el link que recibiste y luego tocá "Ya confirmé el link".`
+        `✅ Te enviamos un correo de verificación a ${mailLimpio}. Abrí el enlace que recibiste y luego tocá el botón de actualizar (↻) o volvé a iniciar sesión.`
       );
     } catch (err) {
       console.error(err);
@@ -1228,15 +1214,18 @@ export default function App() {
     setChequeandoVerificacion(true);
     try {
       await auth.currentUser.reload();
-      if (auth.currentUser.emailVerified) {
-        await updateDoc(doc(db, 'jugadores', auth.currentUser.uid), {
+      const userActualizado = auth.currentUser;
+      if (userActualizado && userActualizado.emailVerified) {
+        await updateDoc(doc(db, 'jugadores', userActualizado.uid), {
+          email: userActualizado.email,
+          mail: userActualizado.email,
           mailVerificado: true,
         });
         setMensajeVerificacionMail('✅ ¡Mail verificado con éxito!');
         mostrarNotif('¡Correo electrónico verificado!');
       } else {
         setMensajeVerificacionMail(
-          'Todavía figura pendiente. Revisá tu bandeja de entrada o spam y hacé clic en el enlace recibido.'
+          'Todavía figura pendiente. Revisá tu bandeja de entrada o spam, hacé clic en el enlace recibido y volvé a iniciar sesión si es necesario.'
         );
       }
     } catch (err) {
@@ -1980,7 +1969,7 @@ export default function App() {
                       required
                       value={regUsuario}
                       onChange={(e) => setRegUsuario(e.target.value)}
-                      placeholder="Ej: Pedrito (sin espacios)"
+                      placeholder="Ej: julian (sin espacios)"
                       className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -2013,7 +2002,7 @@ export default function App() {
                   value={authLoginInput}
                   onChange={(e) => setAuthLoginInput(e.target.value)}
                   placeholder={
-                    vistaAuth === 'recuperar' ? 'Ej: tuemail@gmail.com' : 'Ej: Pedrito o tuemail@gmail.com'
+                    vistaAuth === 'recuperar' ? 'Ej: tuemail@gmail.com' : 'Ej: julian o tuemail@gmail.com'
                   }
                   className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
                 />
@@ -3835,10 +3824,9 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* LADO DERECHO: RENGLÓN 1 SELECTOR DE ROL (SOLO MASTER) | RENGLÓN 2 ÍCONOS */}
+                      {/* LADO DERECHO: RENGLÓN 1 SELECTOR DE ROL | RENGLÓN 2 ÍCONOS */}
                       {tieneControlesDerecha && (
                         <div className="flex flex-col items-end justify-center gap-1 shrink-0">
-                          {/* RENGLÓN 1 DERECHA: SELECTOR DE ROL (SOLO MASTER Y NO EN SU PROPIA FILA) */}
                           {esMaster && j.rol !== 'master' && (
                             <select
                               value={j.rol || 'jugador'}
@@ -3851,7 +3839,6 @@ export default function App() {
                             </select>
                           )}
 
-                          {/* RENGLÓN 2 DERECHA: ÍCONOS SEGÚN PERMISOS DE ROL */}
                           <div className="flex items-center gap-1">
                             {esMaster && j.rol !== 'master' && (
                               <>
@@ -4281,7 +4268,7 @@ export default function App() {
                     type="text"
                     value={formUsuario}
                     onChange={(e) => setFormUsuario(e.target.value)}
-                    placeholder="Ej: Pedrito"
+                    placeholder="Ej: julian"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50"
                   />
                 </div>
@@ -4299,7 +4286,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* BLOQUE VERIFICADOR DE MAIL (VISIBLE EN MI PROPIA FICHA SI HAY UN MAIL CARGADO) */}
+              {/* BLOQUE VERIFICADOR DE MAIL */}
               {editandoMiPropiaFicha && formMail.trim() !== '' && (
                 <div
                   className={`rounded-xl p-3 border text-xs space-y-2 ${
