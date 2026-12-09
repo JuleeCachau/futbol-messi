@@ -1355,7 +1355,7 @@ export default function App() {
                 required
                 value={authUsuario}
                 onChange={(e) => setAuthUsuario(e.target.value)}
-                placeholder="Ej: julian (sin espacios)"
+                placeholder="Ej: Pedrito (sin espacios)"
                 className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
               />
             </div>
