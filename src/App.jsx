@@ -5,11 +5,11 @@ import {
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
   ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon,
   Plus, Trash2, DollarSign, ArrowUp, ArrowDown, ArrowLeftRight, Search, Phone, MessageCircle,
-  HelpCircle, Compass, Archive, UserX, UserCheck, Mail, Lock
+  HelpCircle, Compass, Archive, UserX, UserCheck, Mail, Lock, BadgeCheck, AlertCircle, RefreshCw
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
-  writeBatch, query, orderBy, getDoc
+  writeBatch, query, orderBy, getDoc, getDocs, where
 } from 'firebase/firestore';
 import {
   onAuthStateChanged,
@@ -17,7 +17,9 @@ import {
   createUserWithEmailAndPassword,
   signOut,
   sendPasswordResetEmail,
-  updatePassword
+  updatePassword,
+  sendEmailVerification,
+  updateEmail
 } from 'firebase/auth';
 import { db, auth } from './firebase';
 
@@ -139,19 +141,26 @@ function construirUrlMaps(cancha, ubicacionMaps) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryTexto)}`;
 }
 
-function normalizarEmail(usuarioOEmail) {
+function normalizarEmailAuth(usuarioOEmail) {
   const limpio = usuarioOEmail.trim().toLowerCase().replace(/\s+/g, '');
   if (limpio.includes('@')) return limpio;
   return `${limpio}@futbolmessi.app`;
 }
 
-function extraerUsuarioCorto(email) {
-  if (!email) return '';
-  return email.endsWith('@futbolmessi.app') ? email.split('@')[0] : email;
+function limpiarUsuarioInput(usuario) {
+  return (usuario || '').trim().toLowerCase().replace(/\s+/g, '');
 }
 
 function esEmailReal(email) {
   return Boolean(email && email.includes('@') && !email.endsWith('@futbolmessi.app'));
+}
+
+function obtenerMailRealDeJugador(jugador, authUser) {
+  if (jugador?.mail && esEmailReal(jugador.mail)) return jugador.mail;
+  if (jugador?.email && esEmailReal(jugador.email)) return jugador.email;
+  if (jugador?.usuario && esEmailReal(jugador.usuario)) return jugador.usuario;
+  if (authUser && jugador?.id === authUser.uid && esEmailReal(authUser.email)) return authUser.email;
+  return '';
 }
 
 function calcularEdad(fechaNac) {
@@ -217,7 +226,9 @@ export default function App() {
 
   // Login / Registro / Recuperación
   const [vistaAuth, setVistaAuth] = useState('login');
-  const [authUsuario, setAuthUsuario] = useState('');
+  const [authLoginInput, setAuthLoginInput] = useState('');
+  const [regUsuario, setRegUsuario] = useState('');
+  const [regMail, setRegMail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [regNombre, setRegNombre] = useState('');
   const [regApellido, setRegApellido] = useState('');
@@ -263,6 +274,8 @@ export default function App() {
   // Modal Editar Ficha de Jugador
   const [modalEditarAbierto, setModalEditarAbierto] = useState(false);
   const [jugadorEditandoId, setJugadorEditandoId] = useState(null);
+  const [formUsuario, setFormUsuario] = useState('');
+  const [formMail, setFormMail] = useState('');
   const [formNombre, setFormNombre] = useState('');
   const [formApellido, setFormApellido] = useState('');
   const [formTelefono, setFormTelefono] = useState('');
@@ -270,6 +283,9 @@ export default function App() {
   const [formPosicion, setFormPosicion] = useState('Sin definir');
   const [formFotoUrl, setFormFotoUrl] = useState('');
   const [guardandoFicha, setGuardandoFicha] = useState(false);
+  const [enviandoVerificacion, setEnviandoVerificacion] = useState(false);
+  const [chequeandoVerificacion, setChequeandoVerificacion] = useState(false);
+  const [mensajeVerificacionMail, setMensajeVerificacionMail] = useState('');
 
   // Modal Logo y Nombre del Grupo (Solo Master)
   const [modalLogoAbierto, setModalLogoAbierto] = useState(false);
@@ -379,7 +395,17 @@ export default function App() {
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
   const temporadaActualNum = Number(configGrupo.temporadaActual) || 1;
 
-  // --- PASOS DE LA GUÍA INTERACTIVA SEGÚN EL ROL (SINCRONIZADA CON LA PESTAÑA "PARTIDO") ---
+  // Sincronizar automáticamente mailVerified si el usuario verificó su correo en Firebase Auth
+  useEffect(() => {
+    if (!usuarioAuth || !miPerfil) return;
+    if (usuarioAuth.emailVerified && !miPerfil.mailVerificado) {
+      updateDoc(doc(db, 'jugadores', usuarioAuth.uid), {
+        mailVerificado: true,
+      }).catch(() => {});
+    }
+  }, [usuarioAuth, miPerfil]);
+
+  // --- PASOS DE LA GUÍA INTERACTIVA SEGÚN EL ROL ---
   const pasosDeLaGuia = useMemo(() => {
     const pasosBase = [
       {
@@ -442,11 +468,11 @@ export default function App() {
       {
         tab: 'plantel',
         badge: 'Paso 6 · Tu Perfil (Solapa Plantel)',
-        titulo: 'Editá tu ficha y contactá compañeros',
+        titulo: 'Editá tu ficha, verificá tu mail y contactá compañeros',
         descripcion:
-          'En Plantel están todos los jugadores activos. Cada uno puede editar únicamente su propia ficha.',
+          'En Plantel ves la lista de jugadores con su posición y teléfono. Cada uno puede editar su propia ficha.',
         puntos: [
-          'Desde tu avatar arriba a la derecha o el lápiz junto a tu nombre podés cambiar tu foto de perfil, posición preferida y teléfono.',
+          'Desde tu avatar arriba a la derecha o el lápiz junto a tu nombre podés editar tu foto de perfil, posición, teléfono y verificar tu mail.',
           'Si cargás tu teléfono (opcional), tus compañeros tienen un botón directo para invitarte por WhatsApp.',
         ],
       },
@@ -502,7 +528,6 @@ export default function App() {
     return pasosBase;
   }, [configGrupo.nombreGrupo, esAdminOMaster, esMaster, miRol, temporadaActualNum]);
 
-  // --- DISPARAR GUÍA AUTOMÁTICAMENTE SOLO SI EN FIRESTORE guiaVista !== true ---
   useEffect(() => {
     if (!usuarioAuth || !miPerfil) return;
     if (miPerfil.activo === false || miPerfil.blanqueoPendiente) return;
@@ -684,34 +709,50 @@ export default function App() {
     }
   };
 
-  // --- LOGIN / REGISTRO / OLVIDÉ MI CONTRASEÑA ---
+  // --- LOGIN / REGISTRO / RECUPERACIÓN ---
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
     setAuthInfoMsg('');
     setProcesandoAuth(true);
 
-    const emailFinal = normalizarEmail(authUsuario);
-    const usuarioCorto = extraerUsuarioCorto(emailFinal);
-
     try {
       if (vistaAuth === 'recuperar') {
-        if (!esEmailReal(emailFinal)) {
+        const mailRec = authLoginInput.trim().toLowerCase();
+        if (!esEmailReal(mailRec)) {
           setAuthError(
-            'Esta cuenta no tiene un correo electrónico real asociado (se registró solo con nombre de usuario). Pedile al Master (Julián) que te blanquee la clave.'
+            'Ingresá un correo electrónico real válido. Si te registraste solo con nombre de usuario sin mail, pedile al Master (Julián) que te blanquee la clave.'
           );
           setProcesandoAuth(false);
           return;
         }
-        await sendPasswordResetEmail(auth, emailFinal);
+        await sendPasswordResetEmail(auth, mailRec);
         setAuthInfoMsg(
-          `¡Listo! Enviamos un correo de verificación y restablecimiento a ${emailFinal}. Revisá tu bandeja de entrada o spam.`
+          `¡Listo! Enviamos un correo de verificación y restablecimiento a ${mailRec}. Revisá tu bandeja de entrada o spam.`
         );
         setProcesandoAuth(false);
         return;
       }
 
       if (vistaAuth === 'registro') {
+        const usuarioLimpio = limpiarUsuarioInput(regUsuario);
+        const mailLimpio = regMail.trim().toLowerCase();
+
+        if (!usuarioLimpio || usuarioLimpio.length < 3) {
+          setAuthError('El nombre de usuario debe tener al menos 3 caracteres (sin espacios).');
+          setProcesandoAuth(false);
+          return;
+        }
+        if (usuarioLimpio.includes('@')) {
+          setAuthError('En "Usuario" escribí solo tu apodo o usuario (sin @). Si tenés correo, ponelo en el campo "Mail".');
+          setProcesandoAuth(false);
+          return;
+        }
+        if (mailLimpio && !esEmailReal(mailLimpio)) {
+          setAuthError('El formato del Mail ingresado no es válido.');
+          setProcesandoAuth(false);
+          return;
+        }
         if (!regNombre.trim() || !regApellido.trim()) {
           setAuthError('Completá tu nombre y apellido.');
           setProcesandoAuth(false);
@@ -723,12 +764,18 @@ export default function App() {
           return;
         }
 
-        const cred = await createUserWithEmailAndPassword(auth, emailFinal, authPassword);
-        const rolAsignado = usuarioCorto === MASTER_USERNAME.toLowerCase() ? 'master' : 'jugador';
+        // Si cargó mail real, registramos en Firebase Auth con ese mail real para permitir verificación y recupero;
+        // si no cargó mail, usamos <usuario>@futbolmessi.app
+        const emailParaAuth = mailLimpio ? mailLimpio : `${usuarioLimpio}@futbolmessi.app`;
+
+        const cred = await createUserWithEmailAndPassword(auth, emailParaAuth, authPassword);
+        const rolAsignado = usuarioLimpio === MASTER_USERNAME.toLowerCase() ? 'master' : 'jugador';
 
         await setDoc(doc(db, 'jugadores', cred.user.uid), {
-          usuario: usuarioCorto,
-          email: emailFinal,
+          usuario: usuarioLimpio,
+          mail: mailLimpio,
+          email: emailParaAuth,
+          mailVerificado: false,
           nombre: regNombre.trim(),
           apellido: regApellido.trim(),
           telefono: regTelefono.trim(),
@@ -748,7 +795,29 @@ export default function App() {
 
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
-        const cred = await signInWithEmailAndPassword(auth, emailFinal, authPassword);
+        // LOGIN: acepta tanto Usuario como Mail
+        const entrada = authLoginInput.trim().toLowerCase();
+        let emailParaLogin = normalizarEmailAuth(entrada);
+
+        // Si escribió un usuario (sin @), buscamos en Firestore si tiene asociado un mail real en Auth
+        if (!entrada.includes('@')) {
+          try {
+            const qUser = query(collection(db, 'jugadores'), where('usuario', '==', entrada));
+            const snapUser = await getDocs(qUser);
+            if (!snapUser.empty) {
+              const datosJug = snapUser.docs[0].data();
+              if (datosJug.email) {
+                emailParaLogin = datosJug.email;
+              } else if (datosJug.mail && esEmailReal(datosJug.mail)) {
+                emailParaLogin = datosJug.mail;
+              }
+            }
+          } catch {
+            // Si las reglas no permiten query sin auth, sigue con @futbolmessi.app
+          }
+        }
+
+        const cred = await signInWithEmailAndPassword(auth, emailParaLogin, authPassword);
         const docRef = doc(db, 'jugadores', cred.user.uid);
         const snap = await getDoc(docRef);
 
@@ -760,12 +829,24 @@ export default function App() {
             setProcesandoAuth(false);
             return;
           }
+
+          // Migración silenciosa para cuentas creadas previamente con email en el campo usuario
+          const mailDetectado = obtenerMailRealDeJugador(data, cred.user);
+          if (mailDetectado && !data.mail) {
+            await updateDoc(docRef, {
+              mail: mailDetectado,
+              usuario: data.usuario?.includes('@') ? data.usuario.split('@')[0] : data.usuario,
+            });
+          }
         } else {
-          const rolAsignado = usuarioCorto === MASTER_USERNAME.toLowerCase() ? 'master' : 'jugador';
+          const userBase = entrada.includes('@') ? entrada.split('@')[0] : entrada;
+          const rolAsignado = userBase === MASTER_USERNAME.toLowerCase() ? 'master' : 'jugador';
           await setDoc(docRef, {
-            usuario: usuarioCorto,
-            email: emailFinal,
-            nombre: usuarioCorto,
+            usuario: userBase,
+            mail: esEmailReal(emailParaLogin) ? emailParaLogin : '',
+            email: emailParaLogin,
+            mailVerificado: Boolean(cred.user.emailVerified),
+            nombre: userBase,
             apellido: '',
             telefono: '',
             fechaNacimiento: '1995-01-01',
@@ -786,14 +867,14 @@ export default function App() {
     } catch (err) {
       console.error(err);
       if (err.code === 'auth/email-already-in-use') {
-        setAuthError('Ese usuario o correo ya está registrado. Probá iniciando sesión o recuperando tu clave.');
+        setAuthError('Ese usuario o mail ya está registrado. Probá iniciando sesión o recuperando tu clave.');
       } else if (
         err.code === 'auth/invalid-credential' ||
         err.code === 'auth/wrong-password' ||
         err.code === 'auth/user-not-found'
       ) {
         setAuthError(
-          'Usuario o contraseña incorrectos. Si el Master te blanqueó la clave, pedile la contraseña temporal asignada.'
+          'Usuario/mail o contraseña incorrectos. Si el Master te blanqueó la clave, pedile la clave temporal.'
         );
       } else if (err.code === 'auth/weak-password') {
         setAuthError('La contraseña debe tener al menos 6 caracteres.');
@@ -980,7 +1061,6 @@ export default function App() {
     return base.filter(
       (j) =>
         nombreCompleto(j).toLowerCase().includes(q) ||
-        (j.usuario || '').toLowerCase().includes(q) ||
         (j.telefono || '').toLowerCase().includes(q) ||
         (j.posicion || '').toLowerCase().includes(q)
     );
@@ -1016,10 +1096,11 @@ export default function App() {
     return Array.from(setNums).sort((a, b) => b - a);
   }, [temporadaActualNum, temporadasArchivadas, historial]);
 
-  // --- EDITAR FICHA ---
+  // --- PERMISOS DE EDICIÓN DE FICHA ---
+  // Jugador: solo su propia línea | Admin y Master: en todas las líneas
   const puedeEditarFicha = (jugadorId) => {
     if (!usuarioAuth) return false;
-    return usuarioAuth.uid === jugadorId || esMaster;
+    return usuarioAuth.uid === jugadorId || esAdminOMaster;
   };
 
   const abrirModalEditarFicha = (jugador) => {
@@ -1027,29 +1108,70 @@ export default function App() {
       mostrarNotif('Solo podés editar tus propios datos personales.');
       return;
     }
+    const mailAutocompletado = obtenerMailRealDeJugador(jugador, usuarioAuth);
+    const usuarioLimpio =
+      jugador.usuario && !jugador.usuario.includes('@')
+        ? jugador.usuario
+        : jugador.usuario
+        ? jugador.usuario.split('@')[0]
+        : '';
+
     setJugadorEditandoId(jugador.id);
+    setFormUsuario(usuarioLimpio);
+    setFormMail(mailAutocompletado);
     setFormNombre(jugador.nombre || '');
     setFormApellido(jugador.apellido || '');
     setFormTelefono(jugador.telefono || '');
     setFormFechaNac(jugador.fechaNacimiento || '1995-01-01');
     setFormPosicion(jugador.posicion || 'Sin definir');
     setFormFotoUrl(jugador.fotoUrl || '');
+    setMensajeVerificacionMail('');
     setModalEditarAbierto(true);
   };
 
   const guardarFicha = async (e) => {
     e.preventDefault();
     if (!jugadorEditandoId || !puedeEditarFicha(jugadorEditandoId)) return;
+
+    const mailLimpio = formMail.trim().toLowerCase();
+    if (mailLimpio && !esEmailReal(mailLimpio)) {
+      mostrarNotif('Ingresá un formato de correo válido (ej. nombre@gmail.com)');
+      return;
+    }
+
     setGuardandoFicha(true);
     try {
-      await updateDoc(doc(db, 'jugadores', jugadorEditandoId), {
+      const esMiPropiaFicha = usuarioAuth && jugadorEditandoId === usuarioAuth.uid;
+      const jugActual = getJugador(jugadorEditandoId);
+      const mailAnterior = obtenerMailRealDeJugador(jugActual, usuarioAuth);
+      const cambioMail = mailLimpio !== mailAnterior;
+
+      const payload = {
+        usuario: limpiarUsuarioInput(formUsuario) || jugActual?.usuario || '',
+        mail: mailLimpio,
         nombre: formNombre.trim(),
         apellido: formApellido.trim(),
         telefono: formTelefono.trim(),
         fechaNacimiento: formFechaNac,
         posicion: formPosicion,
         fotoUrl: formFotoUrl || '',
-      });
+      };
+
+      if (cambioMail) {
+        payload.mailVerificado = false;
+      }
+
+      // Si es el propio usuario y actualizó/agregó un mail real, lo sincronizamos también en Firebase Auth
+      if (esMiPropiaFicha && mailLimpio && cambioMail && auth.currentUser) {
+        try {
+          await updateEmail(auth.currentUser, mailLimpio);
+          payload.email = mailLimpio;
+        } catch {
+          // Si Auth pide relogin reciente para cambiar el email de acceso, igual guardamos el mail en su ficha
+        }
+      }
+
+      await updateDoc(doc(db, 'jugadores', jugadorEditandoId), payload);
       mostrarNotif('Ficha actualizada correctamente');
       setModalEditarAbierto(false);
     } catch (err) {
@@ -1057,6 +1179,70 @@ export default function App() {
       mostrarNotif('No tenés permiso o hubo un error al guardar');
     } finally {
       setGuardandoFicha(false);
+    }
+  };
+
+  // --- VERIFICADOR DE MAIL EN "MI FICHA" ---
+  const enviarCorreoVerificacionMail = async () => {
+    if (!auth.currentUser || jugadorEditandoId !== usuarioAuth?.uid) return;
+    const mailLimpio = formMail.trim().toLowerCase();
+    if (!esEmailReal(mailLimpio)) {
+      setMensajeVerificacionMail('Primero escribí un correo electrónico real válido.');
+      return;
+    }
+
+    setEnviandoVerificacion(true);
+    setMensajeVerificacionMail('');
+    try {
+      // Si el email en Auth todavía era @futbolmessi.app, lo actualizamos al mail real antes de verificar
+      if (auth.currentUser.email !== mailLimpio) {
+        await updateEmail(auth.currentUser, mailLimpio);
+        await updateDoc(doc(db, 'jugadores', auth.currentUser.uid), {
+          mail: mailLimpio,
+          email: mailLimpio,
+          mailVerificado: false,
+        });
+      }
+      await sendEmailVerification(auth.currentUser);
+      setMensajeVerificacionMail(
+        `✅ Te enviamos un correo de verificación a ${mailLimpio}. Abrí el link que recibiste y luego tocá "Ya confirmé el link".`
+      );
+    } catch (err) {
+      console.error(err);
+      if (err.code === 'auth/requires-recent-login') {
+        setMensajeVerificacionMail(
+          'Por seguridad, cerrá sesión, volvé a ingresar y tocá "Verificar mail" para enviar el correo.'
+        );
+      } else if (err.code === 'auth/email-already-in-use') {
+        setMensajeVerificacionMail('Ese correo electrónico ya está asociado a otra cuenta.');
+      } else {
+        setMensajeVerificacionMail('No se pudo enviar el correo de verificación. Revisá que el mail sea correcto.');
+      }
+    } finally {
+      setEnviandoVerificacion(false);
+    }
+  };
+
+  const comprobarEstadoVerificacionMail = async () => {
+    if (!auth.currentUser) return;
+    setChequeandoVerificacion(true);
+    try {
+      await auth.currentUser.reload();
+      if (auth.currentUser.emailVerified) {
+        await updateDoc(doc(db, 'jugadores', auth.currentUser.uid), {
+          mailVerificado: true,
+        });
+        setMensajeVerificacionMail('✅ ¡Mail verificado con éxito!');
+        mostrarNotif('¡Correo electrónico verificado!');
+      } else {
+        setMensajeVerificacionMail(
+          'Todavía figura pendiente. Revisá tu bandeja de entrada o spam y hacé clic en el enlace recibido.'
+        );
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setChequeandoVerificacion(false);
     }
   };
 
@@ -1086,7 +1272,7 @@ export default function App() {
       mostrarNotif(
         nuevoEstado
           ? `Usuario ${nombreCompleto(jugador)} reactivado`
-          : `Usuario ${nombreCompleto(jugador)} desactivado (oculto de listas y tabla)`
+          : `Usuario ${nombreCompleto(jugador)} desactivado`
       );
     } catch (err) {
       console.error(err);
@@ -1110,10 +1296,10 @@ export default function App() {
 
     setGuardandoBlanqueo(true);
     try {
-      const emailJugador = modalBlanqueoJugador.email || normalizarEmail(modalBlanqueoJugador.usuario);
-      if (esEmailReal(emailJugador)) {
+      const mailReal = obtenerMailRealDeJugador(modalBlanqueoJugador, null);
+      if (mailReal) {
         try {
-          await sendPasswordResetEmail(auth, emailJugador);
+          await sendPasswordResetEmail(auth, mailReal);
         } catch {
           // Continúa con el marcado en ficha
         }
@@ -1125,8 +1311,8 @@ export default function App() {
       });
 
       mostrarNotif(
-        esEmailReal(emailJugador)
-          ? `Se envió correo de recuperación a ${emailJugador} y se activó el blanqueo`
+        mailReal
+          ? `Se envió correo de recuperación y se activó el blanqueo`
           : `Blanqueo activado para ${nombreCompleto(modalBlanqueoJugador)}`
       );
       setModalBlanqueoJugador(null);
@@ -1521,7 +1707,7 @@ export default function App() {
     setActiveTab('historial');
   };
 
-  // --- CERRAR TEMPORADA ACTUAL -> ARCHIVA TABLA E INICIA TEMPORADA SIGUIENTE ---
+  // --- CERRAR TEMPORADA ACTUAL ---
   const cerrarYArchivarTemporada = async () => {
     if (!esMaster) return;
 
@@ -1610,7 +1796,7 @@ export default function App() {
       size === 'lg'
         ? 'w-14 h-14 text-base'
         : size === 'md'
-        ? 'w-10 h-10 text-xs'
+        ? 'w-11 h-11 text-xs'
         : 'w-7 h-7 text-[10px]';
 
     if (jugador?.fotoUrl) {
@@ -1721,7 +1907,7 @@ export default function App() {
                 ? 'Creá tu usuario, completá tu ficha y anotate a los partidos'
                 : vistaAuth === 'recuperar'
                 ? 'Recuperación de contraseña por correo electrónico'
-                : 'Iniciá sesión con tu usuario y contraseña'}
+                : 'Iniciá sesión con tu usuario o mail'}
             </p>
           </div>
 
@@ -1758,51 +1944,81 @@ export default function App() {
 
           <form onSubmit={handleAuthSubmit} className="space-y-3.5">
             {vistaAuth === 'registro' && (
-              <div className="flex flex-col items-center gap-2 pb-1">
-                <label className="relative cursor-pointer group">
-                  {regFotoUrl ? (
-                    <img
-                      src={regFotoUrl}
-                      alt="Vista previa"
-                      className="w-20 h-20 rounded-full object-cover border-2 border-emerald-500 shadow-sm"
+              <>
+                <div className="flex flex-col items-center gap-2 pb-1">
+                  <label className="relative cursor-pointer group">
+                    {regFotoUrl ? (
+                      <img
+                        src={regFotoUrl}
+                        alt="Vista previa"
+                        className="w-20 h-20 rounded-full object-cover border-2 border-emerald-500 shadow-sm"
+                      />
+                    ) : (
+                      <div className="w-20 h-20 rounded-full bg-slate-100 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 group-hover:border-emerald-500 group-hover:text-emerald-600 transition">
+                        <Camera className="w-6 h-6" />
+                        <span className="text-[10px] font-semibold mt-0.5">Subir foto</span>
+                      </div>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleSeleccionarFotoRegistro}
+                      className="hidden"
                     />
-                  ) : (
-                    <div className="w-20 h-20 rounded-full bg-slate-100 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 group-hover:border-emerald-500 group-hover:text-emerald-600 transition">
-                      <Camera className="w-6 h-6" />
-                      <span className="text-[10px] font-semibold mt-0.5">Subir foto</span>
-                    </div>
-                  )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleSeleccionarFotoRegistro}
-                    className="hidden"
-                  />
-                </label>
-                <span className="text-[11px] text-slate-400">Foto de perfil (opcional)</span>
-              </div>
+                  </label>
+                  <span className="text-[11px] text-slate-400">Foto de perfil (opcional)</span>
+                </div>
+
+                {/* CAMPO USUARIO Y CAMPO MAIL SEPARADOS */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Usuario *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={regUsuario}
+                      onChange={(e) => setRegUsuario(e.target.value)}
+                      placeholder="Ej: Pedrito (sin espacios)"
+                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Mail <span className="text-slate-400 font-normal">(opcional)</span>
+                    </label>
+                    <input
+                      type="email"
+                      value={regMail}
+                      onChange={(e) => setRegMail(e.target.value)}
+                      placeholder="Ej: tuemail@gmail.com"
+                      className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                {vistaAuth === 'recuperar' ? 'Correo electrónico con el que te registraste *' : 'Email o Usuario *'}
-              </label>
-              <input
-                type="text"
-                required
-                value={authUsuario}
-                onChange={(e) => setAuthUsuario(e.target.value)}
-                placeholder={
-                  vistaAuth === 'recuperar' ? 'Ej: tuemail@gmail.com' : 'Ej: tuemail@gmail.com o usuario'
-                }
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-              />
-              {vistaAuth === 'registro' && (
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Si ponés tu email real vas a poder recuperar tu contraseña solo si te la olvidás.
-                </p>
-              )}
-            </div>
+            {vistaAuth !== 'registro' && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  {vistaAuth === 'recuperar'
+                    ? 'Correo electrónico con el que te registraste *'
+                    : 'Usuario o Mail *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={authLoginInput}
+                  onChange={(e) => setAuthLoginInput(e.target.value)}
+                  placeholder={
+                    vistaAuth === 'recuperar' ? 'Ej: tuemail@gmail.com' : 'Ej: Pedrito o tuemail@gmail.com'
+                  }
+                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
 
             {vistaAuth !== 'recuperar' && (
               <div>
@@ -1840,10 +2056,10 @@ export default function App() {
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-1">
                 <p className="font-bold">¿Cómo funciona?</p>
                 <p>
-                  • Si te registraste con un <strong>email real</strong>, te enviamos un enlace/código de verificación a tu correo para crear una contraseña nueva.
+                  • Si cargaste un <strong>mail real</strong>, te enviamos un enlace/código de verificación a tu correo para crear una contraseña nueva.
                 </p>
                 <p>
-                  • Si te registraste solo con un <strong>nombre de usuario sin email</strong>, avisale al Master (Julián) para que te blanquee la clave.
+                  • Si no cargaste mail, avisale al Master (Julián) para que te blanquee la clave.
                 </p>
               </div>
             )}
@@ -1858,7 +2074,7 @@ export default function App() {
                       required
                       value={regNombre}
                       onChange={(e) => setRegNombre(e.target.value)}
-                      placeholder="Ej: Julian"
+                      placeholder="Ej: Julián"
                       className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -1869,7 +2085,7 @@ export default function App() {
                       required
                       value={regApellido}
                       onChange={(e) => setRegApellido(e.target.value)}
-                      placeholder="Ej: Alvarez"
+                      placeholder="Ej: Álvarez"
                       className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -2065,6 +2281,14 @@ export default function App() {
     : '';
   const enlaceMapsActual = partido ? construirUrlMaps(partido.cancha, partido.ubicacionMaps) : null;
   const pasoActualObj = pasosDeLaGuia[pasoGuia] || pasosDeLaGuia[0];
+  const editandoMiPropiaFicha = Boolean(usuarioAuth && jugadorEditandoId === usuarioAuth.uid);
+  const mailActualEsReal = esEmailReal(formMail.trim().toLowerCase());
+  const mailYaVerificado = Boolean(
+    editandoMiPropiaFicha &&
+      mailActualEsReal &&
+      (usuarioAuth?.emailVerified || miPerfil?.mailVerificado) &&
+      formMail.trim().toLowerCase() === obtenerMailRealDeJugador(miPerfil, usuarioAuth)
+  );
 
   // --- APLICACIÓN PRINCIPAL ---
   return (
@@ -2105,14 +2329,14 @@ export default function App() {
               </h1>
               <div className="flex items-center gap-1.5 text-emerald-100 text-xs mt-0.5">
                 <span className="truncate">
-                  Hola, {miPerfil ? miPerfil.nombre : extraerUsuarioCorto(usuarioAuth.email)}
+                  Hola, {miPerfil ? miPerfil.nombre : usuarioAuth.email?.split('@')[0]}
                 </span>
                 <BadgeRol rol={miRol} />
               </div>
             </div>
           </div>
 
-          {/* BOTONES DE LA DERECHA DE LA CABECERA (AVATAR LLENANDO TODO SU RECUADRO) */}
+          {/* BOTONES DE LA DERECHA DE LA CABECERA */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
@@ -2139,7 +2363,7 @@ export default function App() {
               <button
                 onClick={() => abrirModalEditarFicha(miPerfil)}
                 className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 h-10 w-10 sm:w-auto sm:pr-3 rounded-xl text-xs font-semibold flex items-center justify-center sm:gap-2 overflow-hidden border border-white/25 transition shadow-xs"
-                title="Editar mis datos y foto de perfil"
+                title="Editar mis datos, mail y foto de perfil"
               >
                 {miPerfil.fotoUrl ? (
                   <img
@@ -2167,7 +2391,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* 5 TABS (PRIMERA SOLAPA: "Partido" SIN CONTADOR) */}
+        {/* 5 TABS */}
         <div className="max-w-3xl mx-auto px-1 grid grid-cols-5 border-t border-emerald-600/60">
           <button
             onClick={() => setActiveTab('fecha')}
@@ -3492,7 +3716,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= TAB 5: PLANTEL (ACCIONES COMPACTAS POR ÍCONOS) ================= */}
+        {/* ================= TAB 5: PLANTEL (TARJETAS UNIFORMES DE 2 RENGLONES) ================= */}
         {activeTab === 'plantel' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
@@ -3503,7 +3727,9 @@ export default function App() {
                   </h2>
                   <p className="text-xs text-slate-500">
                     {esMaster
-                      ? 'Asigná roles, blanqueá claves (🔑), desactivá usuarios o editá fichas (✎).'
+                      ? 'Gestioná roles, blanqueo de claves, estado de cuentas y fichas.'
+                      : esAdminOMaster
+                      ? 'Consultá contactos del grupo o editá fichas de jugadores.'
                       : 'Buscá compañeros del grupo para invitarlos a jugar o editá tu propia ficha.'}
                   </p>
                 </div>
@@ -3529,7 +3755,7 @@ export default function App() {
                   type="text"
                   value={busquedaPlantel}
                   onChange={(e) => setBusquedaPlantel(e.target.value)}
-                  placeholder="Buscar por nombre, teléfono, usuario o posición..."
+                  placeholder="Buscar por nombre, teléfono o posición..."
                   className="w-full bg-white border border-slate-300 rounded-xl pl-9 pr-3 py-2 text-xs sm:text-sm focus:outline-none focus:border-emerald-500"
                 />
               </div>
@@ -3542,16 +3768,16 @@ export default function App() {
                 </p>
               ) : (
                 plantelFiltrado.map((j) => {
-                  const edad = calcularEdad(j.fechaNacimiento);
                   const esMio = j.id === usuarioAuth.uid;
                   const editable = puedeEditarFicha(j.id);
                   const waNumero = limpiarTelefonoParaWhatsApp(j.telefono);
                   const estaDesactivado = j.activo === false;
+                  const tieneControlesDerecha = (esMaster && j.rol !== 'master') || editable;
 
                   return (
                     <div
                       key={j.id}
-                      className={`px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2 ${
+                      className={`px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2.5 min-h-[72px] ${
                         estaDesactivado
                           ? 'bg-rose-50/40 opacity-80'
                           : esMio
@@ -3559,15 +3785,15 @@ export default function App() {
                           : 'hover:bg-slate-50'
                       }`}
                     >
-                      {/* DATOS DEL JUGADOR */}
-                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                      {/* LADO IZQUIERDO: AVATAR + 2 RENGLONES UNIFORMES */}
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
                         <AvatarJugador jugador={j} size="md" />
-                        <div className="space-y-0.5 min-w-0 flex-1">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          {/* RENGLÓN 1: NOMBRE APELLIDO (+ BADGE ROL SI TIENE) */}
                           <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-bold text-slate-800 text-sm truncate max-w-full">
+                            <span className="font-bold text-slate-800 text-sm truncate">
                               {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
                             </span>
-                            <BadgePosicion posicion={j.posicion} />
                             <BadgeRol rol={j.rol} />
                             {estaDesactivado && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
@@ -3581,99 +3807,94 @@ export default function App() {
                             )}
                           </div>
 
-                          <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap min-w-0">
-                            <span
-                              className="truncate max-w-[130px] sm:max-w-[240px]"
-                              title={`@${j.usuario || extraerUsuarioCorto(j.email)}`}
-                            >
-                              @{j.usuario || extraerUsuarioCorto(j.email)}
-                            </span>
-                            <span>·</span>
-                            <span>{j.posicion || 'Sin definir'}</span>
-                            {edad !== null && (
+                          {/* RENGLÓN 2: POSICIÓN (BADGE) + TELÉFONO SI LO AGREGARON */}
+                          <div className="flex items-center gap-2 flex-wrap min-h-[22px]">
+                            <BadgePosicion posicion={j.posicion} />
+                            {j.telefono && (
                               <>
-                                <span>·</span>
-                                <span>{edad}a</span>
+                                <span className="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
+                                  <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                                  {j.telefono}
+                                </span>
+                                {waNumero && !esMio && !estaDesactivado && (
+                                  <a
+                                    href={`https://wa.me/${waNumero}?text=${encodeURIComponent(
+                                      `Hola ${j.nombre}, ¿te sumás al partido de fútbol?`
+                                    )}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded-md transition"
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                    WA
+                                  </a>
+                                )}
                               </>
                             )}
                           </div>
-
-                          {j.telefono && (
-                            <div className="pt-0.5 flex items-center gap-2 flex-wrap">
-                              <span className="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
-                                <Phone className="w-3 h-3 text-slate-400" />
-                                {j.telefono}
-                              </span>
-                              {waNumero && !esMio && !estaDesactivado && (
-                                <a
-                                  href={`https://wa.me/${waNumero}?text=${encodeURIComponent(
-                                    `Hola ${j.nombre}, ¿te sumás al partido de fútbol?`
-                                  )}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md transition"
-                                >
-                                  <MessageCircle className="w-3 h-3" />
-                                  Invitar
-                                </a>
-                              )}
-                            </div>
-                          )}
                         </div>
                       </div>
 
-                      {/* ACCIONES COMPACTAS EN UNA SOLA FILA (SOLO ÍCONOS JUNTO AL LÁPIZ) */}
-                      <div className="flex items-center gap-1 shrink-0">
-                        {esMaster && j.rol !== 'master' && (
-                          <>
+                      {/* LADO DERECHO: RENGLÓN 1 SELECTOR DE ROL (SOLO MASTER) | RENGLÓN 2 ÍCONOS */}
+                      {tieneControlesDerecha && (
+                        <div className="flex flex-col items-end justify-center gap-1 shrink-0">
+                          {/* RENGLÓN 1 DERECHA: SELECTOR DE ROL (SOLO MASTER Y NO EN SU PROPIA FILA) */}
+                          {esMaster && j.rol !== 'master' && (
                             <select
                               value={j.rol || 'jugador'}
                               onChange={(e) => cambiarRolUsuario(j, e.target.value)}
-                              className="border border-slate-300 rounded-lg px-1.5 py-1.5 text-[11px] font-bold bg-white text-slate-700 mr-0.5"
+                              className="border border-slate-300 rounded-lg px-2 py-1 text-[11px] font-bold bg-white text-slate-700"
                               title="Cambiar rol (Jugador / Admin)"
                             >
                               <option value="jugador">Jugador</option>
                               <option value="admin">Admin</option>
                             </select>
+                          )}
 
-                            <button
-                              type="button"
-                              onClick={() => abrirModalBlanqueo(j)}
-                              className="p-2 rounded-lg text-amber-700 hover:bg-amber-50 transition"
-                              title="Blanquear contraseña"
-                            >
-                              <KeyRound className="w-4 h-4" />
-                            </button>
+                          {/* RENGLÓN 2 DERECHA: ÍCONOS SEGÚN PERMISOS DE ROL */}
+                          <div className="flex items-center gap-1">
+                            {esMaster && j.rol !== 'master' && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => abrirModalBlanqueo(j)}
+                                  className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 transition"
+                                  title="Blanquear contraseña"
+                                >
+                                  <KeyRound className="w-4 h-4" />
+                                </button>
 
-                            <button
-                              type="button"
-                              onClick={() => toggleEstadoUsuario(j)}
-                              className={`p-2 rounded-lg transition ${
-                                estaDesactivado
-                                  ? 'text-emerald-700 hover:bg-emerald-50'
-                                  : 'text-rose-600 hover:bg-rose-50'
-                              }`}
-                              title={estaDesactivado ? 'Reactivar usuario' : 'Desactivar usuario'}
-                            >
-                              {estaDesactivado ? (
-                                <UserCheck className="w-4 h-4" />
-                              ) : (
-                                <UserX className="w-4 h-4" />
-                              )}
-                            </button>
-                          </>
-                        )}
+                                <button
+                                  type="button"
+                                  onClick={() => toggleEstadoUsuario(j)}
+                                  className={`p-1.5 rounded-lg transition ${
+                                    estaDesactivado
+                                      ? 'text-emerald-700 hover:bg-emerald-50'
+                                      : 'text-rose-600 hover:bg-rose-50'
+                                  }`}
+                                  title={estaDesactivado ? 'Reactivar usuario' : 'Desactivar usuario'}
+                                >
+                                  {estaDesactivado ? (
+                                    <UserCheck className="w-4 h-4" />
+                                  ) : (
+                                    <UserX className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </>
+                            )}
 
-                        {editable && (
-                          <button
-                            onClick={() => abrirModalEditarFicha(j)}
-                            className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
-                            title="Editar ficha, teléfono y foto"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
+                            {editable && (
+                              <button
+                                onClick={() => abrirModalEditarFicha(j)}
+                                className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                                title="Editar ficha"
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -3702,18 +3923,17 @@ export default function App() {
 
             <form onSubmit={confirmarBlanqueoClaveMaster} className="space-y-3.5">
               <p className="text-xs text-slate-600 leading-relaxed">
-                Estás por blanquear la clave de <strong>{nombreCompleto(modalBlanqueoJugador)}</strong> (
-                <code>@{modalBlanqueoJugador.usuario}</code>).
+                Estás por blanquear la clave de <strong>{nombreCompleto(modalBlanqueoJugador)}</strong>.
               </p>
 
-              {esEmailReal(modalBlanqueoJugador.email) ? (
+              {obtenerMailRealDeJugador(modalBlanqueoJugador, null) ? (
                 <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900">
-                  Como tiene correo real (<strong>{modalBlanqueoJugador.email}</strong>), al confirmar también se le enviará el enlace oficial de restablecimiento a su mail.
+                  Como tiene correo real cargado, al confirmar también se le enviará el enlace oficial de restablecimiento a su mail.
                 </div>
               ) : (
                 <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
-                  Esta cuenta no tiene email real. Recordá además cambiarle la clave temporal en{' '}
-                  <strong>Firebase Console → Authentication</strong> si ya tenía una contraseña anterior, y pasale la clave temporal de abajo para que al entrar elija una nueva.
+                  Esta cuenta no tiene mail real cargado. Recordá además asignarle la clave temporal en{' '}
+                  <strong>Firebase Console → Authentication</strong> si ya tenía una contraseña anterior, y pasale la clave de abajo para que al entrar elija una nueva.
                 </div>
               )}
 
@@ -4000,12 +4220,14 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL EDITAR FICHA PERSONAL + TELÉFONO + FOTO */}
+      {/* MODAL EDITAR FICHA PERSONAL + MAIL CON VERIFICADOR + TELÉFONO + FOTO */}
       {modalEditarAbierto && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-slate-900">Editar Ficha y Contacto</h3>
+              <h3 className="font-bold text-slate-900">
+                {editandoMiPropiaFicha ? 'Mi Ficha y Verificación de Mail' : 'Editar Ficha de Jugador'}
+              </h3>
               <button
                 onClick={() => setModalEditarAbierto(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
@@ -4050,6 +4272,85 @@ export default function App() {
                   </button>
                 )}
               </div>
+
+              {/* USUARIO Y MAIL (PRIVADO EN MI FICHA) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Usuario</label>
+                  <input
+                    type="text"
+                    value={formUsuario}
+                    onChange={(e) => setFormUsuario(e.target.value)}
+                    placeholder="Ej: Pedrito"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Mail <span className="text-slate-400 font-normal">(privado)</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={formMail}
+                    onChange={(e) => setFormMail(e.target.value)}
+                    placeholder="Ej: tuemail@gmail.com"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* BLOQUE VERIFICADOR DE MAIL (VISIBLE EN MI PROPIA FICHA SI HAY UN MAIL CARGADO) */}
+              {editandoMiPropiaFicha && formMail.trim() !== '' && (
+                <div
+                  className={`rounded-xl p-3 border text-xs space-y-2 ${
+                    mailYaVerificado
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1.5 font-bold">
+                      {mailYaVerificado ? (
+                        <>
+                          <BadgeCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                          Mail verificado
+                        </>
+                      ) : (
+                        <>
+                          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                          Mail pendiente de verificación
+                        </>
+                      )}
+                    </span>
+
+                    {!mailYaVerificado && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={enviandoVerificacion}
+                          onClick={enviarCorreoVerificacionMail}
+                          className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-[11px] transition"
+                        >
+                          {enviandoVerificacion ? 'Enviando...' : 'Verificar mail'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={chequeandoVerificacion}
+                          onClick={comprobarEstadoVerificacionMail}
+                          className="p-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100 transition"
+                          title="Ya confirmé el link en mi correo"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${chequeandoVerificacion ? 'animate-spin' : ''}`} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {mensajeVerificacionMail && (
+                    <p className="text-[11px] leading-relaxed font-medium">{mensajeVerificacionMail}</p>
+                  )}
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
