@@ -24,6 +24,7 @@ import {
 import { db, auth } from './firebase';
 
 const MASTER_USERNAME = 'julian';
+const MASTER_EMAIL = 'juliancachau@gmail.com'; // Opcional: reemplazá por tu correo real en minúsculas
 const ITEMS_POR_PAGINA_HISTORIAL = 5;
 const ITEMS_POR_PAGINA_TABLA = 10;
 
@@ -711,7 +712,7 @@ export default function App() {
     }
   };
 
-  // --- LOGIN / REGISTRO / RECUPERACIÓN ---
+  // --- LOGIN / REGISTRO / RECUPERACIÓN (SIN CREACIÓN DE PERFILES FANTASMA) ---
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -769,7 +770,10 @@ export default function App() {
         const emailParaAuth = mailLimpio ? mailLimpio : `${usuarioLimpio}@futbolmessi.app`;
 
         const cred = await createUserWithEmailAndPassword(auth, emailParaAuth, authPassword);
-        const rolAsignado = usuarioLimpio === MASTER_USERNAME.toLowerCase() ? 'master' : 'jugador';
+        const esCuentaMaster =
+          usuarioLimpio === MASTER_USERNAME.toLowerCase() ||
+          (mailLimpio && mailLimpio === MASTER_EMAIL.toLowerCase());
+        const rolAsignado = esCuentaMaster ? 'master' : 'jugador';
 
         await setDoc(doc(db, 'jugadores', cred.user.uid), {
           usuario: usuarioLimpio,
@@ -795,6 +799,7 @@ export default function App() {
 
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
+        // LOGIN ESTRICTO: nunca crea un perfil vacío si no existe en Firestore
         const entrada = authLoginInput.trim().toLowerCase();
         let emailParaLogin = normalizarEmailAuth(entrada);
 
@@ -811,7 +816,7 @@ export default function App() {
               }
             }
           } catch {
-            // Si las reglas no permiten query sin auth, sigue con @futbolmessi.app
+            // Continúa con el formato por defecto si la consulta falla
           }
         }
 
@@ -819,45 +824,28 @@ export default function App() {
         const docRef = doc(db, 'jugadores', cred.user.uid);
         const snap = await getDoc(docRef);
 
-        if (snap.exists()) {
-          const data = snap.data();
-          if (data.activo === false) {
-            await signOut(auth);
-            setAuthError('Tu cuenta fue desactivada por el administrador. Contactá al Master si creés que es un error.');
-            setProcesandoAuth(false);
-            return;
-          }
+        if (!snap.exists()) {
+          await signOut(auth);
+          setAuthError(
+            'Esta cuenta no tiene una ficha vinculada en el plantel. Verificá tu usuario/mail o creá tu cuenta desde "Crear Cuenta".'
+          );
+          setProcesandoAuth(false);
+          return;
+        }
 
-          const mailDetectado = obtenerMailRealDeJugador(data, cred.user);
-          if (mailDetectado && !data.mail) {
-            await updateDoc(docRef, {
-              mail: mailDetectado,
-              usuario: data.usuario?.includes('@') ? data.usuario.split('@')[0] : data.usuario,
-            });
-          }
-        } else {
-          const userBase = entrada.includes('@') ? entrada.split('@')[0] : entrada;
-          const rolAsignado = userBase === MASTER_USERNAME.toLowerCase() ? 'master' : 'jugador';
-          await setDoc(docRef, {
-            usuario: userBase,
-            mail: esEmailReal(emailParaLogin) ? emailParaLogin : '',
-            email: emailParaLogin,
-            mailVerificado: Boolean(cred.user.emailVerified),
-            nombre: userBase,
-            apellido: '',
-            telefono: '',
-            fechaNacimiento: '1995-01-01',
-            posicion: 'Sin definir',
-            fotoUrl: '',
-            rol: rolAsignado,
-            activo: true,
-            guiaVista: false,
-            blanqueoPendiente: false,
-            pj: 0,
-            pg: 0,
-            pe: 0,
-            pp: 0,
-            puntos: 0,
+        const data = snap.data();
+        if (data.activo === false) {
+          await signOut(auth);
+          setAuthError('Tu cuenta fue desactivada por el administrador. Contactá al Master si creés que es un error.');
+          setProcesandoAuth(false);
+          return;
+        }
+
+        const mailDetectado = obtenerMailRealDeJugador(data, cred.user);
+        if (mailDetectado && !data.mail) {
+          await updateDoc(docRef, {
+            mail: mailDetectado,
+            usuario: data.usuario?.includes('@') ? data.usuario.split('@')[0] : data.usuario,
           });
         }
       }
@@ -1969,7 +1957,7 @@ export default function App() {
                       required
                       value={regUsuario}
                       onChange={(e) => setRegUsuario(e.target.value)}
-                      placeholder="Ej: julian (sin espacios)"
+                      placeholder="Ej: Pedrito (sin espacios)"
                       className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -2002,7 +1990,7 @@ export default function App() {
                   value={authLoginInput}
                   onChange={(e) => setAuthLoginInput(e.target.value)}
                   placeholder={
-                    vistaAuth === 'recuperar' ? 'Ej: tuemail@gmail.com' : 'Ej: julian o tuemail@gmail.com'
+                    vistaAuth === 'recuperar' ? 'Ej: tuemail@gmail.com' : 'Ej: Pedrito o tuemail@gmail.com'
                   }
                   className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
                 />
@@ -2048,7 +2036,7 @@ export default function App() {
                   • Si cargaste un <strong>mail real</strong>, te enviamos un enlace/código de verificación a tu correo para crear una contraseña nueva.
                 </p>
                 <p>
-                  • Si no cargaste mail, avisale al Master (Julián) para que te blanquee la clave.
+                  • Si no cargaste mail, avisale al Master (Julian) para que te blanquee la clave.
                 </p>
               </div>
             )}
@@ -4268,7 +4256,7 @@ export default function App() {
                     type="text"
                     value={formUsuario}
                     onChange={(e) => setFormUsuario(e.target.value)}
-                    placeholder="Ej: julian"
+                    placeholder="Ej: Pedrito"
                     className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-slate-50"
                   />
                 </div>
