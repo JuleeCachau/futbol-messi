@@ -793,7 +793,6 @@ export default function App() {
 
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
-        // LOGIN CON BÚSQUEDA DE CANDIDATOS (EVITA DESFASAJES ENTRE USUARIO Y MAIL)
         const entrada = authLoginInput.trim().toLowerCase();
         const candidatosEmail = [];
 
@@ -3340,7 +3339,7 @@ export default function App() {
           </>
         )}
 
-        {/* ================= TAB 3: TABLA POR TEMPORADA ================= */}
+        {/* ================= TAB 3: TABLA POR TEMPORADA (UN SOLO RENGLÓN, SIN PUESTOS) ================= */}
         {activeTab === 'tabla' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
@@ -3443,20 +3442,20 @@ export default function App() {
             )}
 
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full table-fixed text-left border-collapse">
                 <thead>
-                  <tr className="bg-slate-100/80 text-slate-500 text-[11px] uppercase tracking-wider border-b border-slate-200">
-                    <th className="py-2.5 pl-4 pr-2 w-10">#</th>
-                    <th className="py-2.5 px-2">Jugador</th>
-                    <th className="py-2.5 px-2 text-center font-bold text-slate-800">PTS</th>
-                    <th className="py-2.5 px-2 text-center">PJ</th>
-                    <th className="py-2.5 px-2 text-center text-emerald-700">PG</th>
-                    <th className="py-2.5 px-2 text-center">PE</th>
-                    <th className="py-2.5 px-2 text-center text-rose-600">PP</th>
-                    <th className="py-2.5 pl-2 pr-4 text-right">% Ef.</th>
+                  <tr className="bg-slate-100/80 text-slate-500 text-[10px] sm:text-[11px] uppercase tracking-wider border-b border-slate-200">
+                    <th className="py-2.5 pl-3 pr-1 w-8">#</th>
+                    <th className="py-2.5 px-1.5">Jugador</th>
+                    <th className="py-2.5 px-1 w-10 text-center font-bold text-slate-800">PTS</th>
+                    <th className="py-2.5 px-1 w-8 text-center">PJ</th>
+                    <th className="py-2.5 px-1 w-8 text-center text-emerald-700">PG</th>
+                    <th className="py-2.5 px-1 w-8 text-center">PE</th>
+                    <th className="py-2.5 px-1 w-8 text-center text-rose-600">PP</th>
+                    <th className="py-2.5 pl-1 pr-3 w-11 text-right whitespace-nowrap">% Ef.</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
+                <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
                   {tablaPaginada.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-xs text-slate-400">
@@ -3473,23 +3472,37 @@ export default function App() {
                       if (posReal === 3 && fila.puntos > 0) medalla = '🥉';
 
                       return (
-                        <tr key={fila.id} className={posReal === 1 && fila.puntos > 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
-                          <td className="py-3 pl-4 pr-2 font-bold text-slate-500">{medalla || posReal}</td>
-                          <td className="py-3 px-2">
-                            <div className="flex items-center gap-2 flex-wrap">
+                        <tr
+                          key={fila.id}
+                          className={posReal === 1 && fila.puntos > 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}
+                        >
+                          <td className="py-2.5 pl-3 pr-1 font-bold text-slate-500 whitespace-nowrap">
+                            {medalla || posReal}
+                          </td>
+                          <td className="py-2.5 px-1.5 min-w-0">
+                            <div className="flex items-center gap-2 min-w-0">
                               <AvatarJugador jugador={{ nombre: fila.nombre, fotoUrl: fila.fotoUrl }} size="sm" />
-                              <span className="font-semibold text-slate-800">{fila.nombre}</span>
-                              <BadgePosicion posicion={fila.posicionCancha} />
+                              <span className="font-semibold text-slate-800 truncate block" title={fila.nombre}>
+                                {fila.nombre}
+                              </span>
                             </div>
                           </td>
-                          <td className="py-3 px-2 text-center font-extrabold text-emerald-700 text-base">
+                          <td className="py-2.5 px-1 text-center font-extrabold text-emerald-700 text-sm sm:text-base whitespace-nowrap">
                             {fila.puntos || 0}
                           </td>
-                          <td className="py-3 px-2 text-center text-slate-600">{fila.pj || 0}</td>
-                          <td className="py-3 px-2 text-center font-medium text-emerald-600">{fila.pg || 0}</td>
-                          <td className="py-3 px-2 text-center text-slate-500">{fila.pe || 0}</td>
-                          <td className="py-3 px-2 text-center text-rose-500">{fila.pp || 0}</td>
-                          <td className="py-3 pl-2 pr-4 text-right text-xs font-medium text-slate-500">
+                          <td className="py-2.5 px-1 text-center text-slate-600 whitespace-nowrap">
+                            {fila.pj || 0}
+                          </td>
+                          <td className="py-2.5 px-1 text-center font-medium text-emerald-600 whitespace-nowrap">
+                            {fila.pg || 0}
+                          </td>
+                          <td className="py-2.5 px-1 text-center text-slate-500 whitespace-nowrap">
+                            {fila.pe || 0}
+                          </td>
+                          <td className="py-2.5 px-1 text-center text-rose-500 whitespace-nowrap">
+                            {fila.pp || 0}
+                          </td>
+                          <td className="py-2.5 pl-1 pr-3 text-right text-[11px] sm:text-xs font-medium text-slate-500 whitespace-nowrap">
                             {efectividad}%
                           </td>
                         </tr>
@@ -3785,7 +3798,6 @@ export default function App() {
                           : 'hover:bg-slate-50'
                       }`}
                     >
-                      {/* LADO IZQUIERDO: AVATAR + 2 RENGLONES UNIFORMES */}
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <AvatarJugador jugador={j} size="md" />
                         <div className="min-w-0 flex-1 space-y-1">
@@ -3833,7 +3845,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* LADO DERECHO: RENGLÓN 1 SELECTOR DE ROL | RENGLÓN 2 ÍCONOS */}
                       {tieneControlesDerecha && (
                         <div className="flex flex-col items-end justify-center gap-1 shrink-0">
                           {esMaster && j.rol !== 'master' && (
