@@ -5,7 +5,7 @@ import {
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
   ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon,
   Plus, Trash2, DollarSign, ArrowUp, ArrowDown, ArrowLeftRight, Search, Phone, MessageCircle,
-  HelpCircle, Compass, Archive
+  HelpCircle, Compass, Archive, UserX, UserCheck, Mail, Lock
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
@@ -15,7 +15,9 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  signOut
+  signOut,
+  sendPasswordResetEmail,
+  updatePassword
 } from 'firebase/auth';
 import { db, auth } from './firebase';
 
@@ -148,6 +150,10 @@ function extraerUsuarioCorto(email) {
   return email.endsWith('@futbolmessi.app') ? email.split('@')[0] : email;
 }
 
+function esEmailReal(email) {
+  return Boolean(email && email.includes('@') && !email.endsWith('@futbolmessi.app'));
+}
+
 function calcularEdad(fechaNac) {
   if (!fechaNac) return null;
   const hoy = new Date();
@@ -202,13 +208,15 @@ export default function App() {
   const [paginaHistorial, setPaginaHistorial] = useState(1);
   const [historialExpandidoId, setHistorialExpandidoId] = useState(null);
   const [busquedaPlantel, setBusquedaPlantel] = useState('');
+  const [filtroEstadoPlantel, setFiltroEstadoPlantel] = useState('activos');
 
-  // Guía / Tour interactivo de bienvenida y roles
+  // Guía / Tour interactivo sincronizado en Firestore por usuario
   const [guiaAbierta, setGuiaAbierta] = useState(false);
   const [pasoGuia, setPasoGuia] = useState(0);
+  const [guiaAutoEvaluadaUid, setGuiaAutoEvaluadaUid] = useState('');
 
-  // Login / Registro
-  const [modoRegistro, setModoRegistro] = useState(false);
+  // Login / Registro / Recuperación
+  const [vistaAuth, setVistaAuth] = useState('login'); // 'login' | 'registro' | 'recuperar'
   const [authUsuario, setAuthUsuario] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [regNombre, setRegNombre] = useState('');
@@ -218,7 +226,19 @@ export default function App() {
   const [regPosicion, setRegPosicion] = useState('Sin definir');
   const [regFotoUrl, setRegFotoUrl] = useState('');
   const [authError, setAuthError] = useState('');
+  const [authInfoMsg, setAuthInfoMsg] = useState('');
   const [procesandoAuth, setProcesandoAuth] = useState(false);
+
+  // Cambio obligatorio de clave tras blanqueo por Master
+  const [nuevaClaveUsuario, setNuevaClaveUsuario] = useState('');
+  const [confirmarNuevaClaveUsuario, setConfirmarNuevaClaveUsuario] = useState('');
+  const [errorCambioClave, setErrorCambioClave] = useState('');
+  const [guardandoNuevaClave, setGuardandoNuevaClave] = useState(false);
+
+  // Modal Master: Blanquear clave de un jugador
+  const [modalBlanqueoJugador, setModalBlanqueoJugador] = useState(null);
+  const [claveTemporalMaster, setClaveTemporalMaster] = useState('futbol123');
+  const [guardandoBlanqueo, setGuardandoBlanqueo] = useState(false);
 
   // Controles de partido y edición
   const [jugadorParaSumarAdmin, setJugadorParaSumarAdmin] = useState('');
@@ -272,6 +292,9 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setUsuarioAuth(user);
+      if (!user) {
+        setGuiaAutoEvaluadaUid('');
+      }
       setCargandoAuth(false);
     });
     return () => unsub();
@@ -364,7 +387,7 @@ export default function App() {
         badge: 'Paso 1 · Bienvenida',
         titulo: `¡Bienvenido a ${configGrupo.nombreGrupo}!`,
         descripcion:
-          'Esta guía rápida te muestra dónde encontrar cada dato de los partidos semanales. Podés volver a abrirla cuando quieras tocando el botón "?" arriba a la derecha.',
+          'Esta guía rápida te muestra dónde encontrar cada dato de los partidos semanales. Solo aparece la primera vez y podés volver a abrirla cuando quieras tocando el botón "?" arriba.',
         puntos: [
           'Fecha: convocatorias abiertas para anotarte o bajarte.',
           'Equipos: formaciones armadas antes de jugar.',
@@ -400,7 +423,7 @@ export default function App() {
         badge: 'Paso 4 · Estadísticas (Solapa Tabla)',
         titulo: 'Tabla de posiciones por Temporada',
         descripcion:
-          'Acá se acumulan los resultados de la temporada en curso (actualmente Temporada ' + temporadaActualNum + ') y podés consultar cómo quedaron las temporadas anteriores.',
+          `Acá se acumulan los resultados de la temporada en curso (Temporada ${temporadaActualNum}) y podés consultar cómo quedaron las temporadas anteriores.`,
         puntos: [
           'Victoria: +3 puntos · Empate: +1 punto · Derrota: 0 puntos.',
           'Usá el selector de arriba en la Tabla para alternar entre la temporada en curso y las temporadas ya finalizadas.',
@@ -421,7 +444,7 @@ export default function App() {
         badge: 'Paso 6 · Tu Perfil (Solapa Plantel)',
         titulo: 'Editá tu ficha y contactá compañeros',
         descripcion:
-          'En Plantel están todos los jugadores registrados. Cada uno puede editar únicamente su propia ficha.',
+          'En Plantel están todos los jugadores activos. Cada uno puede editar únicamente su propia ficha.',
         puntos: [
           'Desde "Mi Ficha" (arriba) o el lápiz junto a tu nombre podés cambiar tu foto de perfil, posición preferida y teléfono.',
           'Si cargás tu teléfono (opcional), tus compañeros tienen un botón directo para invitarte por WhatsApp.',
@@ -439,7 +462,7 @@ export default function App() {
           descripcion:
             'Tenés permisos de organización para abrir convocatorias nuevas o editar las existentes desde la solapa Fecha.',
           puntos: [
-            'Tocá "+ Nuevo Partido" (o "Abrir Nueva Convocatoria") para crear un partido nuevo o uno en paralelo (ej. Jueves y Sábado).',
+            'Tocá "+ Nuevo Partido" (o "Abrir Nueva Convocatoria" si no hay ninguno activo) para crear un partido nuevo o uno en paralelo (ej. Jueves y Sábado).',
             'Completá: Tipo de cancha (Fútbol 5, 6, 7, 8 u 11), Día exacto, Hora, Valor total de la cancha ($), Nombre del predio y link de Google Maps.',
             'Con el lápiz (✎) editás esos datos, con el tacho (🗑) cancelás la convocatoria, y desde el panel violeta podés sumar o bajar jugadores manualmente.',
           ],
@@ -467,9 +490,9 @@ export default function App() {
         esAdminStep: true,
         titulo: 'Funciones exclusivas de Master',
         descripcion:
-          'Como creador del grupo tenés tres controles adicionales sobre toda la aplicación:',
+          'Como creador del grupo tenés controles adicionales sobre usuarios, temporadas y estética:',
         puntos: [
-          'Asignar Admins: en Plantel tenés un desplegable junto a cada jugador para darle o quitarle el rol "Admin".',
+          'Gestión de usuarios en Plantel: podés asignar el rol "Admin", activar/desactivar cuentas de prueba o repetidas, y generar un blanqueo de contraseña temporal.',
           'Identidad del grupo: tocá el botón amarillo "Logo" arriba para cambiar el escudo o el nombre del torneo.',
           'Cerrar Temporada: en Tabla tenés el botón "Cerrar Temporada" que guarda la tabla final histórica y arranca la siguiente temporada en 0 puntos.',
         ],
@@ -479,16 +502,19 @@ export default function App() {
     return pasosBase;
   }, [configGrupo.nombreGrupo, esAdminOMaster, esMaster, miRol, temporadaActualNum]);
 
+  // --- DISPARAR GUÍA AUTOMÁTICAMENTE SOLO SI EN FIRESTORE guiaVista !== true ---
   useEffect(() => {
     if (!usuarioAuth || !miPerfil) return;
-    const storageKey = `guia_vista_v1_${usuarioAuth.uid}_${miRol}`;
-    const yaLaVio = localStorage.getItem(storageKey);
-    if (!yaLaVio) {
+    if (miPerfil.activo === false || miPerfil.blanqueoPendiente) return;
+    if (guiaAutoEvaluadaUid === usuarioAuth.uid) return;
+
+    setGuiaAutoEvaluadaUid(usuarioAuth.uid);
+    if (!miPerfil.guiaVista) {
       setPasoGuia(0);
       setActiveTab('fecha');
       setGuiaAbierta(true);
     }
-  }, [usuarioAuth, miPerfil, miRol]);
+  }, [usuarioAuth, miPerfil, guiaAutoEvaluadaUid]);
 
   const abrirGuiaManualmente = () => {
     setPasoGuia(0);
@@ -496,11 +522,17 @@ export default function App() {
     setGuiaAbierta(true);
   };
 
-  const cerrarGuia = () => {
-    if (usuarioAuth) {
-      localStorage.setItem(`guia_vista_v1_${usuarioAuth.uid}_${miRol}`, 'true');
-    }
+  const cerrarGuia = async () => {
     setGuiaAbierta(false);
+    if (usuarioAuth && miPerfil && !miPerfil.guiaVista) {
+      try {
+        await updateDoc(doc(db, 'jugadores', usuarioAuth.uid), {
+          guiaVista: true,
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    }
   };
 
   const irAPasoGuia = (nuevoIndice) => {
@@ -652,17 +684,34 @@ export default function App() {
     }
   };
 
-  // --- LOGIN / REGISTRO ---
+  // --- LOGIN / REGISTRO / OLVIDÉ MI CONTRASEÑA ---
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthInfoMsg('');
     setProcesandoAuth(true);
 
     const emailFinal = normalizarEmail(authUsuario);
     const usuarioCorto = extraerUsuarioCorto(emailFinal);
 
     try {
-      if (modoRegistro) {
+      if (vistaAuth === 'recuperar') {
+        if (!esEmailReal(emailFinal)) {
+          setAuthError(
+            'Esta cuenta no tiene un correo electrónico real asociado (se registró solo con nombre de usuario). Pedile al Master (Julián) que te blanquee la clave.'
+          );
+          setProcesandoAuth(false);
+          return;
+        }
+        await sendPasswordResetEmail(auth, emailFinal);
+        setAuthInfoMsg(
+          `¡Listo! Enviamos un correo de verificación y restablecimiento a ${emailFinal}. Revisá tu bandeja de entrada o spam.`
+        );
+        setProcesandoAuth(false);
+        return;
+      }
+
+      if (vistaAuth === 'registro') {
         if (!regNombre.trim() || !regApellido.trim()) {
           setAuthError('Completá tu nombre y apellido.');
           setProcesandoAuth(false);
@@ -679,6 +728,7 @@ export default function App() {
 
         await setDoc(doc(db, 'jugadores', cred.user.uid), {
           usuario: usuarioCorto,
+          email: emailFinal,
           nombre: regNombre.trim(),
           apellido: regApellido.trim(),
           telefono: regTelefono.trim(),
@@ -686,6 +736,9 @@ export default function App() {
           posicion: regPosicion,
           fotoUrl: regFotoUrl || '',
           rol: rolAsignado,
+          activo: true,
+          guiaVista: false,
+          blanqueoPendiente: false,
           pj: 0,
           pg: 0,
           pe: 0,
@@ -695,13 +748,24 @@ export default function App() {
 
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
+        // LOGIN NORMAL O CON CLAVE TEMPORAL DE BLANQUEO
         const cred = await signInWithEmailAndPassword(auth, emailFinal, authPassword);
         const docRef = doc(db, 'jugadores', cred.user.uid);
         const snap = await getDoc(docRef);
-        if (!snap.exists()) {
+
+        if (snap.exists()) {
+          const data = snap.data();
+          if (data.activo === false) {
+            await signOut(auth);
+            setAuthError('Tu cuenta fue desactivada por el administrador. Contactá al Master si creés que es un error.');
+            setProcesandoAuth(false);
+            return;
+          }
+        } else {
           const rolAsignado = usuarioCorto === MASTER_USERNAME.toLowerCase() ? 'master' : 'jugador';
           await setDoc(docRef, {
             usuario: usuarioCorto,
+            email: emailFinal,
             nombre: usuarioCorto,
             apellido: '',
             telefono: '',
@@ -709,6 +773,9 @@ export default function App() {
             posicion: 'Sin definir',
             fotoUrl: '',
             rol: rolAsignado,
+            activo: true,
+            guiaVista: false,
+            blanqueoPendiente: false,
             pj: 0,
             pg: 0,
             pe: 0,
@@ -720,30 +787,74 @@ export default function App() {
     } catch (err) {
       console.error(err);
       if (err.code === 'auth/email-already-in-use') {
-        setAuthError('Ese nombre de usuario ya está registrado. Probá con otro o iniciá sesión.');
+        setAuthError('Ese usuario o correo ya está registrado. Probá iniciando sesión o recuperando tu clave.');
       } else if (
         err.code === 'auth/invalid-credential' ||
         err.code === 'auth/wrong-password' ||
         err.code === 'auth/user-not-found'
       ) {
-        setAuthError('Usuario o contraseña incorrectos.');
+        setAuthError(
+          'Usuario o contraseña incorrectos. Si el Master te blanqueó la clave, pedile la contraseña temporal asignada.'
+        );
       } else if (err.code === 'auth/weak-password') {
         setAuthError('La contraseña debe tener al menos 6 caracteres.');
+      } else if (err.code === 'auth/invalid-email') {
+        setAuthError('El formato del usuario o correo electrónico no es válido.');
       } else {
-        setAuthError('No se pudo iniciar sesión. Verificá que Authentication esté activado en Firebase.');
+        setAuthError('No se pudo completar la operación. Verificá los datos e intentá de nuevo.');
       }
     } finally {
       setProcesandoAuth(false);
     }
   };
 
+  // --- COMPLETAR CAMBIO DE CONTRASEÑA TRAS BLANQUEO ---
+  const handleCompletarCambioClave = async (e) => {
+    e.preventDefault();
+    setErrorCambioClave('');
+    if (nuevaClaveUsuario.length < 6) {
+      setErrorCambioClave('La nueva contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (nuevaClaveUsuario !== confirmarNuevaClaveUsuario) {
+      setErrorCambioClave('Las contraseñas no coinciden.');
+      return;
+    }
+    if (!auth.currentUser) return;
+
+    setGuardandoNuevaClave(true);
+    try {
+      await updatePassword(auth.currentUser, nuevaClaveUsuario);
+      await updateDoc(doc(db, 'jugadores', auth.currentUser.uid), {
+        blanqueoPendiente: false,
+        claveTemporalAsignada: '',
+      });
+      setNuevaClaveUsuario('');
+      setConfirmarNuevaClaveUsuario('');
+      mostrarNotif('¡Contraseña actualizada! Ya podés usar la app con tu nueva clave.');
+    } catch (err) {
+      console.error(err);
+      setErrorCambioClave(
+        'Por seguridad, cerrá sesión, volvé a ingresar con la clave temporal y cambiá tu contraseña enseguida.'
+      );
+    } finally {
+      setGuardandoNuevaClave(false);
+    }
+  };
+
   const cerrarSesion = async () => {
     await signOut(auth);
     setActiveTab('fecha');
+    setVistaAuth('login');
   };
 
-  // --- HELPERS DE LISTAS ---
+  // --- HELPERS DE LISTAS (SOLO JUGADORES ACTIVOS EN CONVOCATORIAS Y TABLA ACTUAL) ---
   const getJugador = (id) => jugadores.find((j) => j.id === id);
+
+  const jugadoresActivos = useMemo(
+    () => jugadores.filter((j) => j.activo !== false),
+    [jugadores]
+  );
 
   const titulares = useMemo(
     () => (partido?.titularesIds || []).map(getJugador).filter(Boolean),
@@ -776,21 +887,21 @@ export default function App() {
   const jugadoresNoAnotados = useMemo(() => {
     if (!partido) return [];
     const anotados = new Set([...(partido.titularesIds || []), ...(partido.suplentesIds || [])]);
-    return jugadores
+    return jugadoresActivos
       .filter((j) => !anotados.has(j.id))
       .sort((a, b) => nombreCompleto(a).localeCompare(nombreCompleto(b)));
-  }, [jugadores, partido]);
+  }, [jugadoresActivos, partido]);
 
   // --- TABLA ACTUAL Y TABLAS ARCHIVADAS POR TEMPORADA ---
   const tablaActualOrdenada = useMemo(() => {
-    return [...jugadores].sort((a, b) => {
+    return [...jugadoresActivos].sort((a, b) => {
       if ((b.puntos || 0) !== (a.puntos || 0)) return (b.puntos || 0) - (a.puntos || 0);
       if ((b.pg || 0) !== (a.pg || 0)) return (b.pg || 0) - (a.pg || 0);
       const efA = a.pj > 0 ? a.puntos / (a.pj * 3) : 0;
       const efB = b.pj > 0 ? b.puntos / (b.pj * 3) : 0;
       return efB - efA;
     });
-  }, [jugadores]);
+  }, [jugadoresActivos]);
 
   const rankingMap = useMemo(() => {
     const map = {};
@@ -853,19 +964,28 @@ export default function App() {
     return tablaFiltrada.slice(inicio, inicio + ITEMS_POR_PAGINA_TABLA);
   }, [tablaFiltrada, paginaTabla]);
 
-  // --- PLANTEL FILTRADO ---
+  // --- PLANTEL FILTRADO (CON FILTRO DE ACTIVOS / DESACTIVADOS PARA MASTER) ---
   const plantelFiltrado = useMemo(() => {
     const q = busquedaPlantel.trim().toLowerCase();
-    const ordenados = [...jugadores].sort((a, b) => nombreCompleto(a).localeCompare(nombreCompleto(b)));
-    if (!q) return ordenados;
-    return ordenados.filter(
+    let base = [...jugadores];
+
+    if (!esMaster || filtroEstadoPlantel === 'activos') {
+      base = base.filter((j) => j.activo !== false);
+    } else if (filtroEstadoPlantel === 'inactivos') {
+      base = base.filter((j) => j.activo === false);
+    }
+
+    base.sort((a, b) => nombreCompleto(a).localeCompare(nombreCompleto(b)));
+
+    if (!q) return base;
+    return base.filter(
       (j) =>
         nombreCompleto(j).toLowerCase().includes(q) ||
         (j.usuario || '').toLowerCase().includes(q) ||
         (j.telefono || '').toLowerCase().includes(q) ||
         (j.posicion || '').toLowerCase().includes(q)
     );
-  }, [jugadores, busquedaPlantel]);
+  }, [jugadores, busquedaPlantel, esMaster, filtroEstadoPlantel]);
 
   // --- HISTORIAL FILTRADO POR TEMPORADA + PAGINADO ---
   const historialFiltradoPorTemporada = useMemo(() => {
@@ -890,7 +1010,6 @@ export default function App() {
     return historialFiltradoPorTemporada.slice(inicio, inicio + ITEMS_POR_PAGINA_HISTORIAL);
   }, [historialFiltradoPorTemporada, paginaHistorial]);
 
-  // Lista ordenada de números de temporada existentes (ej. [1] o [2, 1])
   const numerosDeTemporadasDisponibles = useMemo(() => {
     const setNums = new Set([temporadaActualNum]);
     temporadasArchivadas.forEach((t) => setNums.add(Number(t.numero)));
@@ -942,7 +1061,7 @@ export default function App() {
     }
   };
 
-  // --- ROLES (MASTER) ---
+  // --- GESTIÓN MASTER: ROLES, ACTIVAR/DESACTIVAR Y BLANQUEO DE CLAVE ---
   const cambiarRolUsuario = async (jugador, nuevoRol) => {
     if (!esMaster) return;
     if (jugador.rol === 'master') {
@@ -958,6 +1077,70 @@ export default function App() {
     }
   };
 
+  const toggleEstadoUsuario = async (jugador) => {
+    if (!esMaster || jugador.rol === 'master') return;
+    const nuevoEstado = jugador.activo === false ? true : false;
+    try {
+      await updateDoc(doc(db, 'jugadores', jugador.id), {
+        activo: nuevoEstado,
+      });
+      mostrarNotif(
+        nuevoEstado
+          ? `Usuario ${nombreCompleto(jugador)} reactivado`
+          : `Usuario ${nombreCompleto(jugador)} desactivado (oculto de listas y tabla)`
+      );
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al cambiar el estado del usuario');
+    }
+  };
+
+  const abrirModalBlanqueo = (jugador) => {
+    if (!esMaster) return;
+    setModalBlanqueoJugador(jugador);
+    setClaveTemporalMaster('futbol123');
+  };
+
+  const confirmarBlanqueoClaveMaster = async (e) => {
+    e.preventDefault();
+    if (!esMaster || !modalBlanqueoJugador) return;
+    if (claveTemporalMaster.trim().length < 6) {
+      mostrarNotif('La clave temporal debe tener al menos 6 caracteres');
+      return;
+    }
+
+    setGuardandoBlanqueo(true);
+    try {
+      // 1. Si el jugador tiene un email real, también le enviamos el correo oficial de Firebase Auth
+      const emailJugador = modalBlanqueoJugador.email || normalizarEmail(modalBlanqueoJugador.usuario);
+      if (esEmailReal(emailJugador)) {
+        try {
+          await sendPasswordResetEmail(auth, emailJugador);
+        } catch {
+          // Si falla el envío de mail igual dejamos registrado el blanqueo en su ficha
+        }
+      }
+
+      // 2. Marcamos blanqueoPendiente en Firestore para obligarlo a renovar su clave en el próximo ingreso
+      await updateDoc(doc(db, 'jugadores', modalBlanqueoJugador.id), {
+        blanqueoPendiente: true,
+        claveTemporalAsignada: claveTemporalMaster.trim(),
+      });
+
+      mostrarNotif(
+        esEmailReal(emailJugador)
+          ? `Se envió correo de recuperación a ${emailJugador} y se activó el blanqueo`
+          : `Blanqueo activado para ${nombreCompleto(modalBlanqueoJugador)}`
+      );
+      setModalBlanqueoJugador(null);
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al registrar el blanqueo de contraseña');
+    } finally {
+      setGuardandoBlanqueo(false);
+    }
+  };
+
   // --- CONVOCATORIA ---
   const anotarJugadorPorId = async (idJugador) => {
     if (!idJugador || !partido) return;
@@ -967,7 +1150,7 @@ export default function App() {
     }
 
     const jugador = getJugador(idJugador);
-    if (!jugador) return;
+    if (!jugador || jugador.activo === false) return;
 
     const titIds = partido.titularesIds || [];
     const supIds = partido.suplentesIds || [];
@@ -1119,7 +1302,7 @@ export default function App() {
     mostrarNotif('Lista, valor y ubicación copiados para WhatsApp');
   };
 
-  // --- ARMADOR INTELIGENTE DE EQUIPOS (SOLO ADMIN / MASTER) ---
+  // --- ARMADOR INTELIGENTE DE EQUIPOS ---
   const armarEquiposBalanceados = async () => {
     if (!esAdminOMaster || titulares.length < 2 || !partido) return;
 
@@ -1279,7 +1462,7 @@ export default function App() {
     }
   };
 
-  // --- CERRAR FECHA Y SUMAR PUNTOS (ETIQUETADO CON TEMPORADA ACTUAL) ---
+  // --- CERRAR FECHA Y SUMAR PUNTOS ---
   const cerrarPartido = async (resultado) => {
     if (!esAdminOMaster || equipoA.length === 0 || equipoB.length === 0 || !partido) return;
 
@@ -1363,7 +1546,6 @@ export default function App() {
 
     const batch = writeBatch(db);
 
-    // 1. Guardar instantánea de la tabla en temporadas_archivadas
     const archivoRef = doc(db, 'temporadas_archivadas', `temporada_${temporadaActualNum}`);
     batch.set(archivoRef, {
       numero: temporadaActualNum,
@@ -1374,7 +1556,6 @@ export default function App() {
       tabla: snapshotTabla,
     });
 
-    // 2. Reiniciar puntos de todos los jugadores a 0
     jugadores.forEach((j) => {
       batch.update(doc(db, 'jugadores', j.id), {
         pj: 0,
@@ -1385,7 +1566,6 @@ export default function App() {
       });
     });
 
-    // 3. Avanzar temporadaActual a N + 1
     const siguienteTemp = temporadaActualNum + 1;
     batch.set(
       doc(db, 'configuracion', 'general'),
@@ -1521,7 +1701,7 @@ export default function App() {
     );
   }
 
-  // --- LOGIN / REGISTRO ---
+  // --- LOGIN / REGISTRO / RECUPERACIÓN ---
   if (!usuarioAuth) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-emerald-800 via-emerald-700 to-slate-900 flex items-center justify-center p-4 font-sans">
@@ -1540,41 +1720,47 @@ export default function App() {
             )}
             <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">{configGrupo.nombreGrupo}</h1>
             <p className="text-xs text-slate-500">
-              {modoRegistro
+              {vistaAuth === 'registro'
                 ? 'Creá tu usuario, completá tu ficha y anotate a los partidos'
+                : vistaAuth === 'recuperar'
+                ? 'Recuperación de contraseña por correo electrónico'
                 : 'Iniciá sesión con tu usuario y contraseña'}
             </p>
           </div>
 
-          <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
-            <button
-              type="button"
-              onClick={() => {
-                setModoRegistro(false);
-                setAuthError('');
-              }}
-              className={`py-2 text-xs font-bold rounded-lg transition ${
-                !modoRegistro ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-              }`}
-            >
-              Ingresar
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setModoRegistro(true);
-                setAuthError('');
-              }}
-              className={`py-2 text-xs font-bold rounded-lg transition ${
-                modoRegistro ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-              }`}
-            >
-              Crear Cuenta
-            </button>
-          </div>
+          {vistaAuth !== 'recuperar' && (
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setVistaAuth('login');
+                  setAuthError('');
+                  setAuthInfoMsg('');
+                }}
+                className={`py-2 text-xs font-bold rounded-lg transition ${
+                  vistaAuth === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                Ingresar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVistaAuth('registro');
+                  setAuthError('');
+                  setAuthInfoMsg('');
+                }}
+                className={`py-2 text-xs font-bold rounded-lg transition ${
+                  vistaAuth === 'registro' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+                }`}
+              >
+                Crear Cuenta
+              </button>
+            </div>
+          )}
 
           <form onSubmit={handleAuthSubmit} className="space-y-3.5">
-            {modoRegistro && (
+            {vistaAuth === 'registro' && (
               <div className="flex flex-col items-center gap-2 pb-1">
                 <label className="relative cursor-pointer group">
                   {regFotoUrl ? (
@@ -1602,34 +1788,70 @@ export default function App() {
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Usuario (o email) *
+                {vistaAuth === 'recuperar' ? 'Correo electrónico con el que te registraste *' : 'Email o Usuario *'}
               </label>
               <input
                 type="text"
                 required
                 value={authUsuario}
                 onChange={(e) => setAuthUsuario(e.target.value)}
-                placeholder="Ej: julian (sin espacios)"
+                placeholder={
+                  vistaAuth === 'recuperar' ? 'Ej: tuemail@gmail.com' : 'Ej: tuemail@gmail.com o usuario'
+                }
                 className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
               />
+              {vistaAuth === 'registro' && (
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Si ponés tu email real vas a poder recuperar tu contraseña solo si te la olvidás.
+                </p>
+              )}
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Contraseña (mínimo 6 caracteres) *
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                placeholder="••••••"
-                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-              />
-            </div>
+            {vistaAuth !== 'recuperar' && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Contraseña (mínimo 6 caracteres) *
+                  </label>
+                  {vistaAuth === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVistaAuth('recuperar');
+                        setAuthError('');
+                        setAuthInfoMsg('');
+                      }}
+                      className="text-[11px] font-semibold text-emerald-700 hover:underline"
+                    >
+                      ¿Olvidaste tu contraseña?
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="••••••"
+                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            )}
 
-            {modoRegistro && (
+            {vistaAuth === 'recuperar' && (
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-1">
+                <p className="font-bold">¿Cómo funciona?</p>
+                <p>
+                  • Si te registraste con un <strong>email real</strong>, te enviamos un enlace/código de verificación a tu correo para crear una contraseña nueva.
+                </p>
+                <p>
+                  • Si te registraste solo con un <strong>nombre de usuario sin email</strong>, avisale al Master (Julián) para que te blanquee la clave.
+                </p>
+              </div>
+            )}
+
+            {vistaAuth === 'registro' && (
               <>
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <div>
@@ -1714,17 +1936,124 @@ export default function App() {
               </div>
             )}
 
+            {authInfoMsg && (
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs p-3 rounded-xl font-medium">
+                {authInfoMsg}
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={procesandoAuth}
               className="w-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-bold py-3 rounded-xl text-sm transition shadow-md flex items-center justify-center gap-2"
             >
-              <KeyRound className="w-4 h-4" />
+              {vistaAuth === 'recuperar' ? <Mail className="w-4 h-4" /> : <KeyRound className="w-4 h-4" />}
               {procesandoAuth
                 ? 'Procesando...'
-                : modoRegistro
+                : vistaAuth === 'registro'
                 ? 'Registrarme y Entrar'
+                : vistaAuth === 'recuperar'
+                ? 'Enviar correo de verificación'
                 : 'Iniciar Sesión'}
+            </button>
+
+            {vistaAuth === 'recuperar' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setVistaAuth('login');
+                  setAuthError('');
+                  setAuthInfoMsg('');
+                }}
+                className="w-full py-2 text-xs font-semibold text-slate-600 hover:text-slate-900"
+              >
+                ← Volver a Iniciar Sesión
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // --- PANTALLA BLOQUEADA SI LA CUENTA ESTÁ DESACTIVADA ---
+  if (miPerfil && miPerfil.activo === false) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 font-sans">
+        <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-xl text-center space-y-4 border border-slate-200">
+          <div className="w-14 h-14 bg-rose-100 text-rose-600 rounded-2xl flex items-center justify-center mx-auto">
+            <UserX className="w-7 h-7" />
+          </div>
+          <h2 className="text-xl font-extrabold text-slate-900">Cuenta Desactivada</h2>
+          <p className="text-xs sm:text-sm text-slate-600">
+            Tu usuario fue desactivado por el administrador del grupo. Si necesitás volver a ingresar, contactá al Master.
+          </p>
+          <button
+            type="button"
+            onClick={cerrarSesion}
+            className="w-full bg-slate-800 hover:bg-slate-900 text-white font-bold py-2.5 rounded-xl text-sm transition"
+          >
+            Volver al inicio
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // --- PANTALLA OBLIGATORIA DE NUEVA CONTRASEÑA SI EL MASTER LE BLANQUEÓ LA CLAVE ---
+  if (miPerfil && miPerfil.blanqueoPendiente) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-emerald-800 via-emerald-700 to-slate-900 flex items-center justify-center p-4 font-sans">
+        <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl space-y-4">
+          <div className="text-center space-y-1.5">
+            <div className="w-12 h-12 bg-amber-100 text-amber-700 rounded-2xl flex items-center justify-center mx-auto">
+              <Lock className="w-6 h-6" />
+            </div>
+            <h2 className="text-xl font-extrabold text-slate-900">Creá tu Nueva Contraseña</h2>
+            <p className="text-xs text-slate-500">
+              El administrador blanqueó tu clave. Elegí una nueva contraseña personal (mínimo 6 caracteres) para continuar.
+            </p>
+          </div>
+
+          <form onSubmit={handleCompletarCambioClave} className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Nueva Contraseña *</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={nuevaClaveUsuario}
+                onChange={(e) => setNuevaClaveUsuario(e.target.value)}
+                placeholder="Mínimo 6 caracteres"
+                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Repetir Nueva Contraseña *</label>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={confirmarNuevaClaveUsuario}
+                onChange={(e) => setConfirmarNuevaClaveUsuario(e.target.value)}
+                placeholder="Repetí tu nueva clave"
+                className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            {errorCambioClave && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs p-3 rounded-xl font-medium">
+                {errorCambioClave}
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={guardandoNuevaClave}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl text-sm transition"
+            >
+              {guardandoNuevaClave ? 'Guardando...' : 'Guardar Nueva Contraseña y Entrar'}
             </button>
           </form>
         </div>
@@ -1900,7 +2229,7 @@ export default function App() {
             }`}
           >
             <Users className="w-4 h-4 shrink-0" />
-            <span>Plantel ({jugadores.length})</span>
+            <span>Plantel ({jugadoresActivos.length})</span>
           </button>
         </div>
       </header>
@@ -1915,7 +2244,7 @@ export default function App() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
-        {/* ================= TAB 1: FECHA (0, 1 O VARIAS CONVOCATORIAS) ================= */}
+        {/* ================= TAB 1: FECHA ================= */}
         {activeTab === 'fecha' && (
           <>
             {cargandoPartidos ? (
@@ -2273,7 +2602,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Barra de cupo dinámico */}
                   <div className="mt-4 pt-3 border-t border-slate-100">
                     <div className="flex justify-between text-xs font-medium mb-1.5">
                       <span className="text-slate-600">
@@ -2412,7 +2740,7 @@ export default function App() {
                                 </span>
                                 <BadgePosicion posicion={jugador.posicion} />
                                 <span className="text-[11px] text-slate-400">
-                                  #{rankingMap[jugador.id]} ({jugador.puntos || 0} pts)
+                                  #{rankingMap[jugador.id] || '-'} ({jugador.puntos || 0} pts)
                                 </span>
                               </div>
                             ) : (
@@ -2615,7 +2943,6 @@ export default function App() {
 
                 {/* EQUIPOS A Y B */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* EQUIPO A */}
                   <div className="bg-white rounded-2xl shadow-sm border-2 border-blue-200 overflow-hidden">
                     <div className="bg-blue-600 text-white px-4 py-3">
                       <div className="flex items-center justify-between">
@@ -2684,7 +3011,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* EQUIPO B */}
                   <div className="bg-white rounded-2xl shadow-sm border-2 border-rose-200 overflow-hidden">
                     <div className="bg-rose-600 text-white px-4 py-3">
                       <div className="flex items-center justify-between">
@@ -2793,24 +3119,21 @@ export default function App() {
           </>
         )}
 
-        {/* ================= TAB 3: TABLA POR TEMPORADA (ACTUAL + ARCHIVADAS) ================= */}
+        {/* ================= TAB 3: TABLA POR TEMPORADA ================= */}
         {activeTab === 'tabla' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h2 className="font-bold text-slate-800 text-base flex items-center gap-2">
-                    <span>
-                      {temporadaTablaSeleccionada === 'actual'
-                        ? `Tabla · Temporada ${temporadaActualNum} (En curso)`
-                        : `Tabla Final · Temporada ${temporadaTablaSeleccionada}`}
-                    </span>
+                  <h2 className="font-bold text-slate-800 text-base">
+                    {temporadaTablaSeleccionada === 'actual'
+                      ? `Tabla · Temporada ${temporadaActualNum} (En curso)`
+                      : `Tabla Final · Temporada ${temporadaTablaSeleccionada}`}
                   </h2>
                   <p className="text-xs text-slate-500">Victoria: 3 pts · Empate: 1 pt · Derrota: 0 pts</p>
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  {/* SELECTOR DE TEMPORADA (EN CURSO O ANTERIORES) */}
                   <select
                     value={temporadaTablaSeleccionada}
                     onChange={(e) => {
@@ -2966,7 +3289,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= TAB 4: HISTORIAL DE PARTIDOS POR TEMPORADA (PAGINADO) ================= */}
+        {/* ================= TAB 4: HISTORIAL DE PARTIDOS POR TEMPORADA ================= */}
         {activeTab === 'historial' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap">
@@ -3172,17 +3495,36 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= TAB 5: PLANTEL Y DIRECTORIO DE CONTACTOS ================= */}
+        {/* ================= TAB 5: PLANTEL, ROLES Y GESTIÓN MASTER ================= */}
         {activeTab === 'plantel' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
-              <div>
-                <h2 className="font-bold text-slate-800 text-base">Fichas y Contactos del Plantel ({jugadores.length})</h2>
-                <p className="text-xs text-slate-500">
-                  {esMaster
-                    ? 'Como Master podés asignar roles Admin, editar fichas o contactar jugadores.'
-                    : 'Buscá compañeros del grupo para invitarlos a jugar o editá tu propia ficha.'}
-                </p>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <h2 className="font-bold text-slate-800 text-base">
+                    Fichas y Contactos del Plantel ({jugadoresActivos.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    {esMaster
+                      ? 'Como Master podés asignar roles, activar/desactivar usuarios y blanquear claves.'
+                      : 'Buscá compañeros del grupo para invitarlos a jugar o editá tu propia ficha.'}
+                  </p>
+                </div>
+
+                {/* FILTRO ACTIVOS / DESACTIVADOS SOLO PARA MASTER */}
+                {esMaster && (
+                  <select
+                    value={filtroEstadoPlantel}
+                    onChange={(e) => setFiltroEstadoPlantel(e.target.value)}
+                    className="bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-700"
+                  >
+                    <option value="activos">Activos ({jugadores.filter((j) => j.activo !== false).length})</option>
+                    <option value="inactivos">
+                      Desactivados ({jugadores.filter((j) => j.activo === false).length})
+                    </option>
+                    <option value="todos">Todos ({jugadores.length})</option>
+                  </select>
+                )}
               </div>
 
               <div className="relative">
@@ -3200,7 +3542,7 @@ export default function App() {
             <div className="divide-y divide-slate-100">
               {plantelFiltrado.length === 0 ? (
                 <p className="text-center text-xs text-slate-400 py-8">
-                  No se encontraron jugadores con "{busquedaPlantel}".
+                  No se encontraron jugadores en esta vista.
                 </p>
               ) : (
                 plantelFiltrado.map((j) => {
@@ -3208,78 +3550,81 @@ export default function App() {
                   const esMio = j.id === usuarioAuth.uid;
                   const editable = puedeEditarFicha(j.id);
                   const waNumero = limpiarTelefonoParaWhatsApp(j.telefono);
+                  const estaDesactivado = j.activo === false;
 
                   return (
                     <div
                       key={j.id}
-                      className={`px-4 py-3.5 flex items-start sm:items-center justify-between gap-2.5 ${
-                        esMio ? 'bg-emerald-50/50' : 'hover:bg-slate-50'
+                      className={`px-4 py-3.5 space-y-2.5 ${
+                        estaDesactivado
+                          ? 'bg-rose-50/40 opacity-80'
+                          : esMio
+                          ? 'bg-emerald-50/50'
+                          : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-                        <AvatarJugador jugador={j} size="md" />
-                        <div className="space-y-1 min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-bold text-slate-800 text-sm truncate max-w-full">
-                              {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
-                            </span>
-                            <BadgePosicion posicion={j.posicion} />
-                            <BadgeRol rol={j.rol} />
-                          </div>
-
-                          <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap min-w-0">
-                            <span
-                              className="truncate max-w-[165px] sm:max-w-[260px]"
-                              title={`@${j.usuario || extraerUsuarioCorto(j.email)}`}
-                            >
-                              @{j.usuario || extraerUsuarioCorto(j.email)}
-                            </span>
-                            <span>·</span>
-                            <span>{j.posicion || 'Sin definir'}</span>
-                            {edad !== null && (
-                              <>
-                                <span>·</span>
-                                <span>{edad} años</span>
-                              </>
-                            )}
-                          </div>
-
-                          {j.telefono && (
-                            <div className="pt-0.5 flex items-center gap-2 flex-wrap">
-                              <span className="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
-                                <Phone className="w-3 h-3 text-slate-400" />
-                                {j.telefono}
+                      <div className="flex items-start sm:items-center justify-between gap-2.5">
+                        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+                          <AvatarJugador jugador={j} size="md" />
+                          <div className="space-y-1 min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-slate-800 text-sm truncate max-w-full">
+                                {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
                               </span>
-                              {waNumero && !esMio && (
-                                <a
-                                  href={`https://wa.me/${waNumero}?text=${encodeURIComponent(
-                                    `Hola ${j.nombre}, ¿te sumás al partido de fútbol?`
-                                  )}`}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md transition"
-                                >
-                                  <MessageCircle className="w-3 h-3" />
-                                  Invitar por WA
-                                </a>
+                              <BadgePosicion posicion={j.posicion} />
+                              <BadgeRol rol={j.rol} />
+                              {estaDesactivado && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                  DESACTIVADO
+                                </span>
+                              )}
+                              {j.blanqueoPendiente && esMaster && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                  CLAVE TEMPORAL: {j.claveTemporalAsignada}
+                                </span>
                               )}
                             </div>
-                          )}
-                        </div>
-                      </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {esMaster && j.rol !== 'master' && (
-                          <select
-                            value={j.rol || 'jugador'}
-                            onChange={(e) => cambiarRolUsuario(j, e.target.value)}
-                            className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-semibold bg-white text-slate-700"
-                            title="Asignar rol"
-                          >
-                            <option value="jugador">Jugador</option>
-                            <option value="admin">Admin</option>
-                          </select>
-                        )}
+                            <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap min-w-0">
+                              <span
+                                className="truncate max-w-[165px] sm:max-w-[260px]"
+                                title={`@${j.usuario || extraerUsuarioCorto(j.email)}`}
+                              >
+                                @{j.usuario || extraerUsuarioCorto(j.email)}
+                              </span>
+                              <span>·</span>
+                              <span>{j.posicion || 'Sin definir'}</span>
+                              {edad !== null && (
+                                <>
+                                  <span>·</span>
+                                  <span>{edad} años</span>
+                                </>
+                              )}
+                            </div>
+
+                            {j.telefono && (
+                              <div className="pt-0.5 flex items-center gap-2 flex-wrap">
+                                <span className="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
+                                  <Phone className="w-3 h-3 text-slate-400" />
+                                  {j.telefono}
+                                </span>
+                                {waNumero && !esMio && !estaDesactivado && (
+                                  <a
+                                    href={`https://wa.me/${waNumero}?text=${encodeURIComponent(
+                                      `Hola ${j.nombre}, ¿te sumás al partido de fútbol?`
+                                    )}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md transition"
+                                  >
+                                    <MessageCircle className="w-3 h-3" />
+                                    Invitar por WA
+                                  </a>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
 
                         {editable && (
                           <button
@@ -3291,6 +3636,53 @@ export default function App() {
                           </button>
                         )}
                       </div>
+
+                      {/* BARRA DE ADMINISTRACIÓN MASTER PARA CADA USUARIO */}
+                      {esMaster && j.rol !== 'master' && (
+                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={j.rol || 'jugador'}
+                              onChange={(e) => cambiarRolUsuario(j, e.target.value)}
+                              className="border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold bg-white text-slate-700"
+                              title="Asignar rol"
+                            >
+                              <option value="jugador">Rol: Jugador</option>
+                              <option value="admin">Rol: Admin</option>
+                            </select>
+
+                            <button
+                              type="button"
+                              onClick={() => abrirModalBlanqueo(j)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition"
+                              title="Blanquear contraseña de este usuario"
+                            >
+                              <KeyRound className="w-3 h-3" />
+                              Blanquear clave
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleEstadoUsuario(j)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+                              estaDesactivado
+                                ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
+                                : 'border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700'
+                            }`}
+                          >
+                            {estaDesactivado ? (
+                              <>
+                                <UserCheck className="w-3 h-3" /> Reactivar usuario
+                              </>
+                            ) : (
+                              <>
+                                <UserX className="w-3 h-3" /> Desactivar usuario
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -3300,7 +3692,76 @@ export default function App() {
         )}
       </main>
 
-      {/* ================= MODAL DE GUÍA INTERACTIVA (ONBOARDING + AYUDA) ================= */}
+      {/* ================= MODAL BLANQUEAR CLAVE (SOLO MASTER) ================= */}
+      {modalBlanqueoJugador && esMaster && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-amber-500" />
+                Blanquear Contraseña
+              </h3>
+              <button
+                onClick={() => setModalBlanqueoJugador(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={confirmarBlanqueoClaveMaster} className="space-y-3.5">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Estás por blanquear la clave de <strong>{nombreCompleto(modalBlanqueoJugador)}</strong> (
+                <code>@{modalBlanqueoJugador.usuario}</code>).
+              </p>
+
+              {esEmailReal(modalBlanqueoJugador.email) ? (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-900">
+                  Como tiene correo real (<strong>{modalBlanqueoJugador.email}</strong>), al confirmar también se le enviará el enlace oficial de restablecimiento a su mail.
+                </div>
+              ) : (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
+                  Esta cuenta no tiene email real. Recordá además cambiarle la clave temporal en{' '}
+                  <strong>Firebase Console → Authentication</strong> si ya tenía una contraseña anterior, y pasale la clave temporal de abajo para que al entrar elija una nueva.
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Clave temporal de referencia (mín. 6 caracteres)
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={6}
+                  value={claveTemporalMaster}
+                  onChange={(e) => setClaveTemporalMaster(e.target.value)}
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-mono"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setModalBlanqueoJugador(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoBlanqueo}
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-bold"
+                >
+                  {guardandoBlanqueo ? 'Procesando...' : 'Confirmar Blanqueo'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL DE GUÍA INTERACTIVA ================= */}
       {guiaAbierta && pasoActualObj && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
@@ -3405,7 +3866,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL CREAR NUEVO PARTIDO (ADMIN / MASTER) */}
+      {/* MODAL CREAR NUEVO PARTIDO */}
       {modalNuevoPartidoAbierto && esAdminOMaster && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
