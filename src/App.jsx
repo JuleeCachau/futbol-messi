@@ -3,10 +3,11 @@ import {
   Users, Trophy, Calendar, Shield, CheckCircle2, Copy, Check,
   Shuffle, Sparkles, UserPlus, UserMinus, RotateCcw,
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
-  ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon
+  ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon,
+  Plus, Trash2, DollarSign
 } from 'lucide-react';
 import {
-  collection, doc, onSnapshot, setDoc, updateDoc,
+  collection, doc, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
   writeBatch, query, orderBy, getDoc
 } from 'firebase/firestore';
 import {
@@ -27,16 +28,25 @@ const MODALIDADES = [
   { jugadoresPorEquipo: 11, label: 'Fútbol 11 (22 titulares)', totalTitulares: 22 },
 ];
 
-const POSICIONES = ['Arquero', 'Defensor', 'Mediocampista', 'Delantero'];
+const POSICIONES = ['Arquero', 'Defensor', 'Mediocampista', 'Delantero', 'Sin definir'];
 
 const POS_CONFIG = {
   Arquero: { abbr: 'ARQ', bg: 'bg-amber-100', text: 'text-amber-800', border: 'border-amber-300', dot: 'bg-amber-500' },
   Defensor: { abbr: 'DEF', bg: 'bg-sky-100', text: 'text-sky-800', border: 'border-sky-300', dot: 'bg-sky-500' },
   Mediocampista: { abbr: 'MED', bg: 'bg-emerald-100', text: 'text-emerald-800', border: 'border-emerald-300', dot: 'bg-emerald-500' },
   Delantero: { abbr: 'DEL', bg: 'bg-rose-100', text: 'text-rose-800', border: 'border-rose-300', dot: 'bg-rose-500' },
+  'Sin definir': { abbr: 'S/D', bg: 'bg-slate-100', text: 'text-slate-700', border: 'border-slate-300', dot: 'bg-slate-400' },
 };
 
-// Comprime y recorta la imagen al centro (cuadrada) para guardarla liviana en Firestore (~25 KB)
+function formatearMoneda(valor) {
+  const num = Number(valor) || 0;
+  return new Intl.NumberFormat('es-AR', {
+    style: 'currency',
+    currency: 'ARS',
+    maximumFractionDigits: 0,
+  }).format(num);
+}
+
 function procesarImagenAString(file, maxSize = 240, calidad = 0.82) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -68,6 +78,15 @@ function obtenerProximoJuevesISO() {
   const hoy = new Date();
   const dia = hoy.getDay();
   const diff = (4 - dia + 7) % 7 || 7;
+  const prox = new Date(hoy);
+  prox.setDate(hoy.getDate() + diff);
+  return prox.toISOString().split('T')[0];
+}
+
+function obtenerProximoSabadoISO() {
+  const hoy = new Date();
+  const dia = hoy.getDay();
+  const diff = (6 - dia + 7) % 7 || 7;
   const prox = new Date(hoy);
   prox.setDate(hoy.getDate() + diff);
   return prox.toISOString().split('T')[0];
@@ -142,22 +161,11 @@ export default function App() {
     nombreGrupo: 'Fútbol Semanal',
     logoUrl: '',
   });
-  const [partido, setPartido] = useState({
-    fechaISO: obtenerProximoJuevesISO(),
-    hora: '22:00',
-    fecha: formatearFechaLarga(obtenerProximoJuevesISO(), '22:00'),
-    cancha: 'Esquina Velez',
-    ubicacionMaps: '',
-    jugadoresPorEquipo: 7,
-    titularesIds: [],
-    suplentesIds: [],
-    equipoAIds: [],
-    equipoBIds: [],
-  });
+  const [partidosActivos, setPartidosActivos] = useState([]);
   const [historial, setHistorial] = useState([]);
 
-  // Selector en pestaña Fecha: 'proximo' o ID de partido histórico
-  const [vistaFechaId, setVistaFechaId] = useState('proximo');
+  // Selección activa: 'activo:<id>' o 'hist:<id>'
+  const [vistaSeleccionada, setVistaSeleccionada] = useState('');
 
   // Login / Registro
   const [modoRegistro, setModoRegistro] = useState(false);
@@ -166,7 +174,7 @@ export default function App() {
   const [regNombre, setRegNombre] = useState('');
   const [regApellido, setRegApellido] = useState('');
   const [regFechaNac, setRegFechaNac] = useState('1995-01-01');
-  const [regPosicion, setRegPosicion] = useState('Mediocampista');
+  const [regPosicion, setRegPosicion] = useState('Sin definir');
   const [regFotoUrl, setRegFotoUrl] = useState('');
   const [authError, setAuthError] = useState('');
   const [procesandoAuth, setProcesandoAuth] = useState(false);
@@ -179,6 +187,17 @@ export default function App() {
   const [tempCancha, setTempCancha] = useState('');
   const [tempUbicacionMaps, setTempUbicacionMaps] = useState('');
   const [tempJugadoresPorEquipo, setTempJugadoresPorEquipo] = useState(7);
+  const [tempValorCancha, setTempValorCancha] = useState('');
+
+  // Modal Nuevo Partido en Paralelo
+  const [modalNuevoPartidoAbierto, setModalNuevoPartidoAbierto] = useState(false);
+  const [nuevoFechaISO, setNuevoFechaISO] = useState(obtenerProximoSabadoISO());
+  const [nuevoHora, setNuevoHora] = useState('18:00');
+  const [nuevoCancha, setNuevoCancha] = useState('');
+  const [nuevoUbicacionMaps, setNuevoUbicacionMaps] = useState('');
+  const [nuevoJugadoresPorEquipo, setNuevoJugadoresPorEquipo] = useState(7);
+  const [nuevoValorCancha, setNuevoValorCancha] = useState('');
+  const [creandoPartido, setCreandoPartido] = useState(false);
 
   // Modal Editar Ficha de Jugador
   const [modalEditarAbierto, setModalEditarAbierto] = useState(false);
@@ -186,7 +205,7 @@ export default function App() {
   const [formNombre, setFormNombre] = useState('');
   const [formApellido, setFormApellido] = useState('');
   const [formFechaNac, setFormFechaNac] = useState('');
-  const [formPosicion, setFormPosicion] = useState('Mediocampista');
+  const [formPosicion, setFormPosicion] = useState('Sin definir');
   const [formFotoUrl, setFormFotoUrl] = useState('');
   const [guardandoFicha, setGuardandoFicha] = useState(false);
 
@@ -200,6 +219,7 @@ export default function App() {
   const [copiado, setCopiado] = useState(false);
   const [notificacion, setNotificacion] = useState('');
   const [confirmarReset, setConfirmarReset] = useState(false);
+  const [confirmarEliminarPartido, setConfirmarEliminarPartido] = useState(false);
 
   const mostrarNotif = (msg) => {
     setNotificacion(msg);
@@ -215,7 +235,7 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // --- ESCUCHAR CONFIGURACIÓN DEL GRUPO (PÚBLICA PARA VER LOGO EN LOGIN) ---
+  // --- ESCUCHAR CONFIGURACIÓN DEL GRUPO ---
   useEffect(() => {
     const configRef = doc(db, 'configuracion', 'general');
     const unsubConfig = onSnapshot(
@@ -228,9 +248,7 @@ export default function App() {
           });
         }
       },
-      () => {
-        // Si las reglas aún no permiten lectura pública de config, ignora hasta el login
-      }
+      () => {}
     );
     return () => unsubConfig();
   }, []);
@@ -244,30 +262,57 @@ export default function App() {
       setJugadores(lista);
     });
 
-    const partidoRef = doc(db, 'partido_actual', 'proximo');
-    const unsubPartido = onSnapshot(partidoRef, async (docSnap) => {
-      if (docSnap.exists()) {
-        const data = docSnap.data();
-        setPartido({
-          fechaISO: data.fechaISO || obtenerProximoJuevesISO(),
-          hora: data.hora || '22:00',
-          jugadoresPorEquipo: data.jugadoresPorEquipo || 7,
-          ubicacionMaps: data.ubicacionMaps || '',
-          ...data,
-        });
-      } else {
+    const unsubPartidosActivos = onSnapshot(collection(db, 'partidos_activos'), async (snapshot) => {
+      const lista = snapshot.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (a.fechaISO || '').localeCompare(b.fechaISO || ''));
+
+      if (lista.length === 0) {
+        // Migrar desde partido_actual/proximo si existía o crear el partido base
+        const legacyRef = doc(db, 'partido_actual', 'proximo');
+        const legacySnap = await getDoc(legacyRef);
         const defISO = obtenerProximoJuevesISO();
-        await setDoc(partidoRef, {
-          fechaISO: defISO,
-          hora: '22:00',
-          fecha: formatearFechaLarga(defISO, '22:00'),
-          cancha: 'Esquina Velez',
-          ubicacionMaps: '',
-          jugadoresPorEquipo: 7,
-          titularesIds: [],
-          suplentesIds: [],
-          equipoAIds: [],
-          equipoBIds: [],
+        const datosBase = legacySnap.exists()
+          ? {
+              fechaISO: legacySnap.data().fechaISO || defISO,
+              hora: legacySnap.data().hora || '22:00',
+              fecha: legacySnap.data().fecha || formatearFechaLarga(defISO, '22:00'),
+              cancha: legacySnap.data().cancha || 'Esquina Velez',
+              ubicacionMaps: legacySnap.data().ubicacionMaps || '',
+              jugadoresPorEquipo: legacySnap.data().jugadoresPorEquipo || 7,
+              valorCancha: legacySnap.data().valorCancha || 0,
+              titularesIds: legacySnap.data().titularesIds || [],
+              suplentesIds: legacySnap.data().suplentesIds || [],
+              equipoAIds: legacySnap.data().equipoAIds || [],
+              equipoBIds: legacySnap.data().equipoBIds || [],
+              createdAt: Date.now(),
+            }
+          : {
+              fechaISO: defISO,
+              hora: '22:00',
+              fecha: formatearFechaLarga(defISO, '22:00'),
+              cancha: 'Esquina Velez',
+              ubicacionMaps: '',
+              jugadoresPorEquipo: 7,
+              valorCancha: 0,
+              titularesIds: [],
+              suplentesIds: [],
+              equipoAIds: [],
+              equipoBIds: [],
+              createdAt: Date.now(),
+            };
+        await setDoc(doc(db, 'partidos_activos', 'principal'), datosBase);
+      } else {
+        setPartidosActivos(lista);
+        setVistaSeleccionada((prev) => {
+          if (!prev) return `activo:${lista[0].id}`;
+          if (prev.startsWith('activo:')) {
+            const idAct = prev.replace('activo:', '');
+            if (!lista.some((p) => p.id === idAct)) {
+              return `activo:${lista[0].id}`;
+            }
+          }
+          return prev;
         });
       }
     });
@@ -280,7 +325,7 @@ export default function App() {
 
     return () => {
       unsubJugadores();
-      unsubPartido();
+      unsubPartidosActivos();
       unsubHistorial();
     };
   }, [usuarioAuth]);
@@ -295,10 +340,77 @@ export default function App() {
   const esMaster = miRol === 'master';
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
 
+  // --- PARTIDO ACTIVO SELECCIONADO ---
+  const partidoActivoSeleccionado = useMemo(() => {
+    if (partidosActivos.length === 0) return null;
+    if (vistaSeleccionada.startsWith('activo:')) {
+      const id = vistaSeleccionada.replace('activo:', '');
+      return partidosActivos.find((p) => p.id === id) || partidosActivos[0];
+    }
+    return partidosActivos[0];
+  }, [partidosActivos, vistaSeleccionada]);
+
+  const esVistaHistorica = vistaSeleccionada.startsWith('hist:');
+
+  const partidoHistoricoSeleccionado = useMemo(() => {
+    if (!esVistaHistorica) return null;
+    const id = vistaSeleccionada.replace('hist:', '');
+    return historial.find((h) => h.id === id) || null;
+  }, [esVistaHistorica, vistaSeleccionada, historial]);
+
+  const partido = partidoActivoSeleccionado || {
+    id: 'principal',
+    fechaISO: obtenerProximoJuevesISO(),
+    hora: '22:00',
+    fecha: formatearFechaLarga(obtenerProximoJuevesISO(), '22:00'),
+    cancha: 'Esquina Velez',
+    ubicacionMaps: '',
+    jugadoresPorEquipo: 7,
+    valorCancha: 0,
+    titularesIds: [],
+    suplentesIds: [],
+    equipoAIds: [],
+    equipoBIds: [],
+  };
+
   const jugadoresPorEquipo = Number(partido.jugadoresPorEquipo) || 7;
   const cupoTitulares = jugadoresPorEquipo * 2;
+  const valorTotalCancha = Number(partido.valorCancha) || 0;
+  const valorPorJugador = valorTotalCancha > 0 ? Math.round(valorTotalCancha / cupoTitulares) : 0;
 
-  // --- MANEJO DE SUBIDA DE IMÁGENES ---
+  // Lista combinada para navegar con flechas < >
+  const opcionesNavegacion = useMemo(() => {
+    const items = [];
+    partidosActivos.forEach((p) => {
+      items.push({ key: `activo:${p.id}`, tipo: 'activo', data: p });
+    });
+    historial.forEach((h) => {
+      items.push({ key: `hist:${h.id}`, tipo: 'hist', data: h });
+    });
+    return items;
+  }, [partidosActivos, historial]);
+
+  const indiceNavegacionActual = useMemo(() => {
+    return opcionesNavegacion.findIndex((o) => o.key === vistaSeleccionada);
+  }, [opcionesNavegacion, vistaSeleccionada]);
+
+  const irASiguienteEnLista = () => {
+    if (indiceNavegacionActual >= 0 && indiceNavegacionActual < opcionesNavegacion.length - 1) {
+      setVistaSeleccionada(opcionesNavegacion[indiceNavegacionActual + 1].key);
+      setEditandoPartido(false);
+      setConfirmarEliminarPartido(false);
+    }
+  };
+
+  const irAAnteriorEnLista = () => {
+    if (indiceNavegacionActual > 0) {
+      setVistaSeleccionada(opcionesNavegacion[indiceNavegacionActual - 1].key);
+      setEditandoPartido(false);
+      setConfirmarEliminarPartido(false);
+    }
+  };
+
+  // --- SUBIDA DE IMÁGENES ---
   const handleSeleccionarFotoRegistro = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -362,6 +474,65 @@ export default function App() {
     }
   };
 
+  // --- CREAR / ELIMINAR PARTIDO EN PARALELO (ADMIN / MASTER) ---
+  const abrirModalNuevoPartido = () => {
+    if (!esAdminOMaster) return;
+    setNuevoFechaISO(obtenerProximoSabadoISO());
+    setNuevoHora('18:00');
+    setNuevoCancha(partido.cancha || '');
+    setNuevoUbicacionMaps(partido.ubicacionMaps || '');
+    setNuevoJugadoresPorEquipo(7);
+    setNuevoValorCancha(partido.valorCancha ? String(partido.valorCancha) : '');
+    setModalNuevoPartidoAbierto(true);
+  };
+
+  const crearNuevoPartidoParalelo = async (e) => {
+    e.preventDefault();
+    if (!esAdminOMaster) return;
+    setCreandoPartido(true);
+    const mod = Number(nuevoJugadoresPorEquipo) || 7;
+    const valorNum = Number(nuevoValorCancha) || 0;
+    const fechaTxt = formatearFechaLarga(nuevoFechaISO, nuevoHora);
+
+    try {
+      const nuevoDocRef = await addDoc(collection(db, 'partidos_activos'), {
+        fechaISO: nuevoFechaISO,
+        hora: nuevoHora,
+        fecha: fechaTxt,
+        cancha: nuevoCancha.trim() || 'Cancha a confirmar',
+        ubicacionMaps: nuevoUbicacionMaps.trim(),
+        jugadoresPorEquipo: mod,
+        valorCancha: valorNum,
+        titularesIds: [],
+        suplentesIds: [],
+        equipoAIds: [],
+        equipoBIds: [],
+        createdAt: Date.now(),
+      });
+      setVistaSeleccionada(`activo:${nuevoDocRef.id}`);
+      setModalNuevoPartidoAbierto(false);
+      setActiveTab('fecha');
+      mostrarNotif(`¡Nuevo partido creado! (${fechaTxt})`);
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al crear el partido. Revisá las reglas de Firestore.');
+    } finally {
+      setCreandoPartido(false);
+    }
+  };
+
+  const eliminarPartidoActivo = async () => {
+    if (!esAdminOMaster || partidosActivos.length <= 1) return;
+    try {
+      await deleteDoc(doc(db, 'partidos_activos', partido.id));
+      setConfirmarEliminarPartido(false);
+      mostrarNotif('Convocatoria eliminada');
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('No se pudo eliminar el partido');
+    }
+  };
+
   // --- LOGIN / REGISTRO ---
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -414,7 +585,7 @@ export default function App() {
             nombre: usuarioCorto,
             apellido: '',
             fechaNacimiento: '1995-01-01',
-            posicion: 'Mediocampista',
+            posicion: 'Sin definir',
             fotoUrl: '',
             rol: rolAsignado,
             pj: 0,
@@ -506,34 +677,6 @@ export default function App() {
     return map;
   }, [tablaOrdenada]);
 
-  const partidoHistoricoSeleccionado = useMemo(() => {
-    if (vistaFechaId === 'proximo') return null;
-    return historial.find((h) => h.id === vistaFechaId) || null;
-  }, [vistaFechaId, historial]);
-
-  const indiceHistorialActual = useMemo(() => {
-    if (vistaFechaId === 'proximo') return -1;
-    return historial.findIndex((h) => h.id === vistaFechaId);
-  }, [vistaFechaId, historial]);
-
-  const irAFechaAnterior = () => {
-    if (historial.length === 0) return;
-    if (vistaFechaId === 'proximo') {
-      setVistaFechaId(historial[0].id);
-    } else if (indiceHistorialActual < historial.length - 1) {
-      setVistaFechaId(historial[indiceHistorialActual + 1].id);
-    }
-  };
-
-  const irAFechaSiguiente = () => {
-    if (vistaFechaId === 'proximo') return;
-    if (indiceHistorialActual <= 0) {
-      setVistaFechaId('proximo');
-    } else {
-      setVistaFechaId(historial[indiceHistorialActual - 1].id);
-    }
-  };
-
   // --- EDITAR FICHA ---
   const puedeEditarFicha = (jugadorId) => {
     if (!usuarioAuth) return false;
@@ -549,7 +692,7 @@ export default function App() {
     setFormNombre(jugador.nombre || '');
     setFormApellido(jugador.apellido || '');
     setFormFechaNac(jugador.fechaNacimiento || '1995-01-01');
-    setFormPosicion(jugador.posicion || 'Mediocampista');
+    setFormPosicion(jugador.posicion || 'Sin definir');
     setFormFotoUrl(jugador.fotoUrl || '');
     setModalEditarAbierto(true);
   };
@@ -594,7 +737,7 @@ export default function App() {
 
   // --- CONVOCATORIA ---
   const anotarJugadorPorId = async (idJugador) => {
-    if (!idJugador) return;
+    if (!idJugador || !partidoActivoSeleccionado) return;
     if (idJugador !== usuarioAuth.uid && !esAdminOMaster) {
       mostrarNotif('Solo podés anotarte a vos mismo.');
       return;
@@ -607,7 +750,7 @@ export default function App() {
     const supIds = partido.suplentesIds || [];
     if (titIds.includes(idJugador) || supIds.includes(idJugador)) return;
 
-    const partidoRef = doc(db, 'partido_actual', 'proximo');
+    const partidoRef = doc(db, 'partidos_activos', partido.id);
     try {
       if (titIds.length < cupoTitulares) {
         await updateDoc(partidoRef, {
@@ -630,6 +773,7 @@ export default function App() {
   };
 
   const darDeBajaPorId = async (idJugador) => {
+    if (!partidoActivoSeleccionado) return;
     if (idJugador !== usuarioAuth.uid && !esAdminOMaster) {
       mostrarNotif('Solo podés darte de baja a vos mismo.');
       return;
@@ -653,7 +797,7 @@ export default function App() {
     }
 
     try {
-      await updateDoc(doc(db, 'partido_actual', 'proximo'), {
+      await updateDoc(doc(db, 'partidos_activos', partido.id), {
         titularesIds: nuevosTitulares,
         suplentesIds: nuevosSuplentes,
         equipoAIds: (partido.equipoAIds || []).filter((eid) => eid !== idJugador),
@@ -667,9 +811,10 @@ export default function App() {
   };
 
   const guardarInfoPartido = async () => {
-    if (!esAdminOMaster) return;
+    if (!esAdminOMaster || !partidoActivoSeleccionado) return;
     const nuevaModalidad = Number(tempJugadoresPorEquipo) || 7;
     const nuevoCupoMax = nuevaModalidad * 2;
+    const nuevoValorCancha = Number(tempValorCancha) || 0;
     const fechaFormateada = formatearFechaLarga(tempFechaISO, tempHora);
 
     let titIds = [...(partido.titularesIds || [])];
@@ -687,13 +832,14 @@ export default function App() {
     }
 
     try {
-      await updateDoc(doc(db, 'partido_actual', 'proximo'), {
+      await updateDoc(doc(db, 'partidos_activos', partido.id), {
         fechaISO: tempFechaISO,
         hora: tempHora,
         fecha: fechaFormateada,
         cancha: tempCancha.trim() || partido.cancha,
         ubicacionMaps: tempUbicacionMaps.trim(),
         jugadoresPorEquipo: nuevaModalidad,
+        valorCancha: nuevoValorCancha,
         titularesIds: titIds,
         suplentesIds: supIds,
         equipoAIds: [],
@@ -707,8 +853,8 @@ export default function App() {
     }
   };
 
-  const abrirBuscadorMaps = () => {
-    const busqueda = (tempUbicacionMaps || tempCancha || 'Cancha de futbol').trim();
+  const abrirBuscadorMaps = (canchaStr, ubicStr) => {
+    const busqueda = (ubicStr || canchaStr || 'Cancha de futbol').trim();
     const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(busqueda)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
   };
@@ -721,6 +867,9 @@ export default function App() {
 
     let texto = `⚽ *${(configGrupo.nombreGrupo || `FÚTBOL ${jugadoresPorEquipo}`).toUpperCase()} - ${tituloFecha.toUpperCase()}*\n`;
     texto += `📍 ${partido.cancha} (Cancha de ${jugadoresPorEquipo})\n`;
+    if (valorTotalCancha > 0) {
+      texto += `💰 Cancha: ${formatearMoneda(valorTotalCancha)} (*${formatearMoneda(valorPorJugador)} c/u*)\n`;
+    }
     if (urlMaps) {
       texto += `🗺️ Ubicación: ${urlMaps}\n`;
     }
@@ -743,16 +892,23 @@ export default function App() {
     navigator.clipboard.writeText(texto);
     setCopiado(true);
     setTimeout(() => setCopiado(false), 2500);
-    mostrarNotif('Lista y ubicación copiadas para WhatsApp');
+    mostrarNotif('Lista, valor y ubicación copiados para WhatsApp');
   };
 
-  // --- ARMADOR INTELIGENTE DE EQUIPOS ---
+  // --- ARMADOR INTELIGENTE DE EQUIPOS (INCLUYE 'Sin definir') ---
   const armarEquiposBalanceados = async () => {
-    if (!esAdminOMaster || titulares.length < 2) return;
+    if (!esAdminOMaster || titulares.length < 2 || !partidoActivoSeleccionado) return;
 
-    const grupos = { Arquero: [], Defensor: [], Mediocampista: [], Delantero: [] };
+    const grupos = {
+      Arquero: [],
+      Defensor: [],
+      Mediocampista: [],
+      Delantero: [],
+      'Sin definir': [],
+    };
+
     titulares.forEach((j) => {
-      const pos = grupos[j.posicion] ? j.posicion : 'Mediocampista';
+      const pos = grupos[j.posicion] ? j.posicion : 'Sin definir';
       grupos[pos].push(j);
     });
 
@@ -772,7 +928,7 @@ export default function App() {
     let ptsB = 0;
     const maxPorEquipo = Math.ceil(titulares.length / 2);
 
-    ['Arquero', 'Defensor', 'Mediocampista', 'Delantero'].forEach((pos) => {
+    ['Arquero', 'Defensor', 'Mediocampista', 'Delantero', 'Sin definir'].forEach((pos) => {
       const lista = grupos[pos];
       for (let i = 0; i < lista.length; i += 2) {
         const j1 = lista[i];
@@ -814,7 +970,7 @@ export default function App() {
       }
     });
 
-    await updateDoc(doc(db, 'partido_actual', 'proximo'), {
+    await updateDoc(doc(db, 'partidos_activos', partido.id), {
       equipoAIds: eqA.map((j) => j.id),
       equipoBIds: eqB.map((j) => j.id),
     });
@@ -822,10 +978,10 @@ export default function App() {
   };
 
   const armarEquiposAzar = async () => {
-    if (!esAdminOMaster || titulares.length < 2) return;
+    if (!esAdminOMaster || titulares.length < 2 || !partidoActivoSeleccionado) return;
     const mezclados = [...titulares].sort(() => Math.random() - 0.5);
     const mitad = Math.ceil(mezclados.length / 2);
-    await updateDoc(doc(db, 'partido_actual', 'proximo'), {
+    await updateDoc(doc(db, 'partidos_activos', partido.id), {
       equipoAIds: mezclados.slice(0, mitad).map((j) => j.id),
       equipoBIds: mezclados.slice(mitad).map((j) => j.id),
     });
@@ -833,12 +989,12 @@ export default function App() {
   };
 
   const moverJugadorDeEquipo = async (id, destino) => {
-    if (!esAdminOMaster) return;
+    if (!esAdminOMaster || !partidoActivoSeleccionado) return;
     let a = (partido.equipoAIds || []).filter((x) => x !== id);
     let b = (partido.equipoBIds || []).filter((x) => x !== id);
     if (destino === 'A') a.push(id);
     if (destino === 'B') b.push(id);
-    await updateDoc(doc(db, 'partido_actual', 'proximo'), {
+    await updateDoc(doc(db, 'partidos_activos', partido.id), {
       equipoAIds: a,
       equipoBIds: b,
     });
@@ -846,7 +1002,7 @@ export default function App() {
 
   // --- CERRAR FECHA Y SUMAR PUNTOS ---
   const cerrarPartido = async (resultado) => {
-    if (!esAdminOMaster || equipoA.length === 0 || equipoB.length === 0) return;
+    if (!esAdminOMaster || equipoA.length === 0 || equipoB.length === 0 || !partidoActivoSeleccionado) return;
 
     const batch = writeBatch(db);
     const idsA = new Set(equipoA.map((j) => j.id));
@@ -887,31 +1043,37 @@ export default function App() {
       cancha: partido.cancha,
       ubicacionMaps: partido.ubicacionMaps || '',
       jugadoresPorEquipo,
+      valorCancha: valorTotalCancha,
+      valorPorJugador,
       resultado,
       equipoA: equipoA.map((j) => ({ id: j.id, nombre: nombreCompleto(j), posicion: j.posicion })),
       equipoB: equipoB.map((j) => ({ id: j.id, nombre: nombreCompleto(j), posicion: j.posicion })),
       timestamp: Date.now(),
     });
 
-    let siguienteISO = obtenerProximoJuevesISO();
-    if (partido.fechaISO) {
-      const [y, m, d] = partido.fechaISO.split('-').map(Number);
-      const prox = new Date(y, m - 1, d + 7);
-      siguienteISO = prox.toISOString().split('T')[0];
+    // Si hay otros partidos activos en paralelo, eliminamos el que ya se jugó; si era el único, lo dejamos listo para +7 días
+    if (partidosActivos.length > 1) {
+      batch.delete(doc(db, 'partidos_activos', partido.id));
+    } else {
+      let siguienteISO = obtenerProximoJuevesISO();
+      if (partido.fechaISO) {
+        const [y, m, d] = partido.fechaISO.split('-').map(Number);
+        const prox = new Date(y, m - 1, d + 7);
+        siguienteISO = prox.toISOString().split('T')[0];
+      }
+      batch.update(doc(db, 'partidos_activos', partido.id), {
+        fechaISO: siguienteISO,
+        fecha: formatearFechaLarga(siguienteISO, partido.hora || '22:00'),
+        titularesIds: [],
+        suplentesIds: [],
+        equipoAIds: [],
+        equipoBIds: [],
+      });
     }
-
-    batch.update(doc(db, 'partido_actual', 'proximo'), {
-      fechaISO: siguienteISO,
-      fecha: formatearFechaLarga(siguienteISO, partido.hora || '22:00'),
-      titularesIds: [],
-      suplentesIds: [],
-      equipoAIds: [],
-      equipoBIds: [],
-    });
 
     await batch.commit();
     mostrarNotif('¡Partido cerrado! Ya podés verlo en el historial de Fechas');
-    setVistaFechaId(nuevoHistRef.id);
+    setVistaSeleccionada(`hist:${nuevoHistRef.id}`);
     setActiveTab('fecha');
   };
 
@@ -977,7 +1139,7 @@ export default function App() {
   };
 
   const BadgePosicion = ({ posicion }) => {
-    const cfg = POS_CONFIG[posicion] || POS_CONFIG.Mediocampista;
+    const cfg = POS_CONFIG[posicion] || POS_CONFIG['Sin definir'];
     return (
       <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border ${cfg.bg} ${cfg.text} ${cfg.border}`}>
         {cfg.abbr}
@@ -1220,7 +1382,6 @@ export default function App() {
       <header className="bg-emerald-700 text-white shadow-md sticky top-0 z-20">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            {/* LOGO DEL GRUPO (CLICKABLE SI ES MASTER) */}
             <button
               type="button"
               onClick={esMaster ? abrirModalLogo : undefined}
@@ -1362,65 +1523,121 @@ export default function App() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
-        {/* ================= TAB 1: FECHA ================= */}
+        {/* ================= TAB 1: FECHA (MULTI-PARTIDO + HISTORIAL) ================= */}
         {activeTab === 'fecha' && (
           <>
-            {/* BARRA NAVEGADORA DE CALENDARIO / HISTORIAL */}
-            <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={irAFechaAnterior}
-                disabled={
-                  historial.length === 0 ||
-                  (vistaFechaId !== 'proximo' && indiceHistorialActual >= historial.length - 1)
-                }
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 transition"
-                title="Ver partido anterior"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              <div className="flex-1 flex items-center gap-2">
-                <Calendar className="w-4 h-4 text-emerald-600 shrink-0 hidden sm:block" />
-                <select
-                  value={vistaFechaId}
-                  onChange={(e) => {
-                    setVistaFechaId(e.target.value);
-                    setEditandoPartido(false);
-                  }}
-                  className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-emerald-500"
+            {/* SELECTOR DE PARTIDOS EN PARALELO / HISTORIAL + BOTÓN NUEVO PARTIDO */}
+            <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={irAAnteriorEnLista}
+                  disabled={indiceNavegacionActual <= 0}
+                  className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 transition"
+                  title="Partido anterior"
                 >
-                  <option value="proximo">📅 Próximo: {tituloPartidoActual}</option>
-                  {historial.length > 0 && (
-                    <optgroup label="Partidos Jugados (Historial)">
-                      {historial.map((h) => (
-                        <option key={h.id} value={h.id}>
-                          🏁 {h.fecha} —{' '}
-                          {h.resultado === 'A'
-                            ? 'Ganó Equipo A'
-                            : h.resultado === 'B'
-                            ? 'Ganó Equipo B'
-                            : 'Empate'}
-                        </option>
-                      ))}
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <div className="flex-1 flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-emerald-600 shrink-0 hidden sm:block" />
+                  <select
+                    value={vistaSeleccionada}
+                    onChange={(e) => {
+                      setVistaSeleccionada(e.target.value);
+                      setEditandoPartido(false);
+                      setConfirmarEliminarPartido(false);
+                    }}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:border-emerald-500"
+                  >
+                    <optgroup label={`Convocatorias Abiertas (${partidosActivos.length})`}>
+                      {partidosActivos.map((p) => {
+                        const fTxt = p.fechaISO ? formatearFechaLarga(p.fechaISO, p.hora) : p.fecha;
+                        const cupoP = (Number(p.jugadoresPorEquipo) || 7) * 2;
+                        const anotP = (p.titularesIds || []).length;
+                        return (
+                          <option key={p.id} value={`activo:${p.id}`}>
+                            📅 {fTxt} · {p.cancha} ({anotP}/{cupoP})
+                          </option>
+                        );
+                      })}
                     </optgroup>
-                  )}
-                </select>
+                    {historial.length > 0 && (
+                      <optgroup label="Partidos Jugados (Historial)">
+                        {historial.map((h) => (
+                          <option key={h.id} value={`hist:${h.id}`}>
+                            🏁 {h.fecha} —{' '}
+                            {h.resultado === 'A'
+                              ? 'Ganó Equipo A'
+                              : h.resultado === 'B'
+                              ? 'Ganó Equipo B'
+                              : 'Empate'}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={irASiguienteEnLista}
+                  disabled={
+                    indiceNavegacionActual === -1 || indiceNavegacionActual >= opcionesNavegacion.length - 1
+                  }
+                  className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 transition"
+                  title="Partido siguiente"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={irAFechaSiguiente}
-                disabled={vistaFechaId === 'proximo'}
-                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35 transition"
-                title="Volver a fecha más reciente"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+              {/* PÍLDORAS RÁPIDAS SI HAY MÁS DE 1 PARTIDO EN PARALELO + BOTÓN + NUEVO PARTIDO */}
+              {(partidosActivos.length > 1 || esAdminOMaster) && (
+                <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {partidosActivos.map((p) => {
+                      const activo = !esVistaHistorica && partido.id === p.id;
+                      const fCorta = p.fechaISO
+                        ? formatearFechaLarga(p.fechaISO, '').split(' ').slice(0, 3).join(' ')
+                        : p.fecha;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setVistaSeleccionada(`activo:${p.id}`);
+                            setEditandoPartido(false);
+                            setConfirmarEliminarPartido(false);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                            activo
+                              ? 'bg-emerald-600 text-white shadow-xs'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {fCorta} ({(p.titularesIds || []).length}/{(Number(p.jugadoresPorEquipo) || 7) * 2})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {esAdminOMaster && (
+                    <button
+                      type="button"
+                      onClick={abrirModalNuevoPartido}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg transition shrink-0 ml-auto"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Nuevo Partido
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
-            {/* VISTA A: PRÓXIMO PARTIDO */}
-            {vistaFechaId === 'proximo' && (
+            {/* VISTA A: PARTIDO ACTIVO SELECCIONADO */}
+            {!esVistaHistorica && partidoActivoSeleccionado && (
               <>
                 <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
                   {!editandoPartido ? (
@@ -1428,7 +1645,7 @@ export default function App() {
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                            Próximo Partido · Fútbol {jugadoresPorEquipo}
+                            Convocatoria Abierta · Fútbol {jugadoresPorEquipo}
                           </span>
                           <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
                             {jugadoresPorEquipo} vs {jugadoresPorEquipo}
@@ -1464,28 +1681,57 @@ export default function App() {
                           !partido.ubicacionMaps.startsWith('https://') && (
                             <p className="text-xs text-slate-500 pl-5">{partido.ubicacionMaps}</p>
                           )}
+
+                        {/* VALOR DE CANCHA Y CÁLCULO POR JUGADOR */}
+                        {valorTotalCancha > 0 && (
+                          <div className="pt-1.5">
+                            <div className="inline-flex items-center gap-2 flex-wrap bg-amber-50 border border-amber-200 text-amber-950 px-3 py-1.5 rounded-xl text-xs">
+                              <DollarSign className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                              <span>
+                                Total cancha: <strong>{formatearMoneda(valorTotalCancha)}</strong>
+                              </span>
+                              <span className="text-amber-400">·</span>
+                              <span className="font-bold text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-md">
+                                {formatearMoneda(valorPorJugador)} por jugador ({cupoTitulares} jug.)
+                              </span>
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       {esAdminOMaster && (
-                        <button
-                          onClick={() => {
-                            setTempFechaISO(partido.fechaISO || obtenerProximoJuevesISO());
-                            setTempHora(partido.hora || '22:00');
-                            setTempCancha(partido.cancha || '');
-                            setTempUbicacionMaps(partido.ubicacionMaps || '');
-                            setTempJugadoresPorEquipo(jugadoresPorEquipo);
-                            setEditandoPartido(true);
-                          }}
-                          className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition shrink-0"
-                          title="Configurar fecha, cancha, ubicación y modalidad"
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            onClick={() => {
+                              setTempFechaISO(partido.fechaISO || obtenerProximoJuevesISO());
+                              setTempHora(partido.hora || '22:00');
+                              setTempCancha(partido.cancha || '');
+                              setTempUbicacionMaps(partido.ubicacionMaps || '');
+                              setTempJugadoresPorEquipo(jugadoresPorEquipo);
+                              setTempValorCancha(valorTotalCancha > 0 ? String(valorTotalCancha) : '');
+                              setEditandoPartido(true);
+                            }}
+                            className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition"
+                            title="Configurar fecha, cancha, valor y modalidad"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+
+                          {partidosActivos.length > 1 && (
+                            <button
+                              onClick={() => setConfirmarEliminarPartido(true)}
+                              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                              title="Eliminar este partido paralelo"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   ) : (
                     <div className="space-y-3.5">
-                      <h3 className="font-bold text-sm text-slate-800">Configurar reserva de cancha y modalidad</h3>
+                      <h3 className="font-bold text-sm text-slate-800">Configurar reserva de cancha, valor y modalidad</h3>
 
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
@@ -1526,6 +1772,36 @@ export default function App() {
                         </div>
                       </div>
 
+                      {/* VALOR DE LA CANCHA + CÁLCULO EN VIVO */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Valor total de la cancha ($)
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="100"
+                            value={tempValorCancha}
+                            onChange={(e) => setTempValorCancha(e.target.value)}
+                            placeholder="Ej: 84000"
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                          />
+                        </div>
+                        <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-950">
+                          {Number(tempValorCancha) > 0 ? (
+                            <span>
+                              Dividido {Number(tempJugadoresPorEquipo) * 2} titulares:{' '}
+                              <strong className="text-emerald-800 text-sm">
+                                {formatearMoneda(Math.round(Number(tempValorCancha) / (Number(tempJugadoresPorEquipo) * 2)))} c/u
+                              </strong>
+                            </span>
+                          ) : (
+                            <span className="text-slate-500">Ingresá el total para ver el costo por jugador</span>
+                          )}
+                        </div>
+                      </div>
+
                       <div className="space-y-2.5 pt-1">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1541,7 +1817,7 @@ export default function App() {
                             />
                             <button
                               type="button"
-                              onClick={abrirBuscadorMaps}
+                              onClick={() => abrirBuscadorMaps(tempCancha, tempUbicacionMaps)}
                               className="px-3 py-2 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition"
                             >
                               <MapPin className="w-3.5 h-3.5" />
@@ -1582,6 +1858,29 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* CONFIRMACIÓN ELIMINAR PARTIDO PARALELO */}
+                  {confirmarEliminarPartido && (
+                    <div className="mt-3 bg-rose-50 border border-rose-200 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-2">
+                      <p className="text-xs text-rose-900 font-medium">
+                        ¿Eliminar esta convocatoria paralela ({tituloPartidoActual})?
+                      </p>
+                      <div className="flex gap-2 shrink-0">
+                        <button
+                          onClick={() => setConfirmarEliminarPartido(false)}
+                          className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-xs font-semibold"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          onClick={eliminarPartidoActivo}
+                          className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-xs font-semibold"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Barra de cupo dinámico */}
                   <div className="mt-4 pt-3 border-t border-slate-100">
                     <div className="flex justify-between text-xs font-medium mb-1.5">
@@ -1616,10 +1915,10 @@ export default function App() {
                 <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <h3 className="font-bold text-slate-800 text-sm">Tu asistencia esta semana</h3>
+                      <h3 className="font-bold text-slate-800 text-sm">Tu asistencia para este partido</h3>
                       <p className="text-xs text-slate-500">
                         {estoyAnotado
-                          ? 'Ya estás en la lista del partido.'
+                          ? 'Ya estás en la lista de esta fecha.'
                           : titulares.length < cupoTitulares
                           ? `Hay lugar disponible entre los ${cupoTitulares} titulares.`
                           : 'Cupo titular lleno: entrás como suplente.'}
@@ -1676,7 +1975,7 @@ export default function App() {
                   )}
                 </div>
 
-                {/* LISTA DE TITULARES CON FOTO */}
+                {/* LISTA DE TITULARES */}
                 <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                   <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                     <h3 className="font-bold text-slate-800 text-sm">
@@ -1801,7 +2100,7 @@ export default function App() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setVistaFechaId(historial[0].id)}
+                      onClick={() => setVistaSeleccionada(`hist:${historial[0].id}`)}
                       className="text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition shrink-0"
                     >
                       Ver equipos
@@ -1812,7 +2111,7 @@ export default function App() {
             )}
 
             {/* VISTA B: DETALLE DE PARTIDO ANTERIOR */}
-            {vistaFechaId !== 'proximo' && partidoHistoricoSeleccionado && (
+            {esVistaHistorica && partidoHistoricoSeleccionado && (
               <div className="space-y-4">
                 <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
                   <div className="flex items-start justify-between gap-2 flex-wrap">
@@ -1829,14 +2128,22 @@ export default function App() {
                           {partidoHistoricoSeleccionado.cancha}
                         </p>
                       )}
+                      {Number(partidoHistoricoSeleccionado.valorCancha) > 0 && (
+                        <p className="text-xs text-slate-600 mt-1">
+                          Cancha: <strong>{formatearMoneda(partidoHistoricoSeleccionado.valorCancha)}</strong> (
+                          {formatearMoneda(partidoHistoricoSeleccionado.valorPorJugador)} c/u)
+                        </p>
+                      )}
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => setVistaFechaId('proximo')}
+                      onClick={() =>
+                        partidosActivos[0] && setVistaSeleccionada(`activo:${partidosActivos[0].id}`)
+                      }
                       className="text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl transition"
                     >
-                      Ir al Próximo Partido
+                      Volver a Convocatorias
                     </button>
                   </div>
 
@@ -1932,18 +2239,43 @@ export default function App() {
         {/* ================= TAB 2: ARMADOR DE EQUIPOS ================= */}
         {activeTab === 'equipos' && (
           <>
+            {/* SELECTOR DE PARTIDO ACTIVO SI HAY VARIOS EN PARALELO */}
+            {partidosActivos.length > 1 && (
+              <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-bold text-slate-600 px-1">Partido:</span>
+                {partidosActivos.map((p) => {
+                  const activo = partido.id === p.id;
+                  const fTxt = p.fechaISO ? formatearFechaLarga(p.fechaISO, p.hora) : p.fecha;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setVistaSeleccionada(`activo:${p.id}`)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        activo
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                    >
+                      {fTxt} ({p.cancha})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {esAdminOMaster ? (
               <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between flex-wrap gap-1">
                   <h2 className="font-bold text-slate-800 text-base">
-                    Armador Inteligente (Fútbol {jugadoresPorEquipo})
+                    Armador Inteligente · {tituloPartidoActual}
                   </h2>
                   <span className="text-xs text-slate-500">
-                    {titulares.length}/{cupoTitulares} convocados
+                    Fútbol {jugadoresPorEquipo} ({titulares.length}/{cupoTitulares})
                   </span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  Equilibra <strong>posiciones</strong> (arqueros, defensores, medios y delanteros) y{' '}
+                  Equilibra <strong>posiciones</strong> (arqueros, defensores, medios, delanteros y sin definir) y{' '}
                   <strong>puntaje de tabla</strong>.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
@@ -2109,7 +2441,7 @@ export default function App() {
                   <h3 className="font-bold text-base">Cargar Resultado y Sumar Puntos</h3>
                 </div>
                 <p className="text-slate-300 text-xs">
-                  Marcá quién ganó o si empataron. Suma +3 pts al ganador, +1 pt por empate y guarda la formación en el historial.
+                  Marcá quién ganó o si empataron en <strong>{tituloPartidoActual}</strong>. Suma +3 pts al ganador, +1 pt por empate y guarda la formación en el historial.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                   <button
@@ -2268,7 +2600,7 @@ export default function App() {
                           <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap">
                             <span>@{j.usuario || extraerUsuarioCorto(j.email)}</span>
                             <span>·</span>
-                            <span>{j.posicion}</span>
+                            <span>{j.posicion || 'Sin definir'}</span>
                             {edad !== null && (
                               <>
                                 <span>·</span>
@@ -2310,6 +2642,149 @@ export default function App() {
         )}
       </main>
 
+      {/* MODAL CREAR NUEVO PARTIDO EN PARALELO (ADMIN / MASTER) */}
+      {modalNuevoPartidoAbierto && esAdminOMaster && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-emerald-600" />
+                Organizar Nuevo Partido en Paralelo
+              </h3>
+              <button
+                onClick={() => setModalNuevoPartidoAbierto(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={crearNuevoPartidoParalelo} className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tipo de Cancha *</label>
+                  <select
+                    value={nuevoJugadoresPorEquipo}
+                    onChange={(e) => setNuevoJugadoresPorEquipo(Number(e.target.value))}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm font-semibold bg-emerald-50/40"
+                  >
+                    {MODALIDADES.map((m) => (
+                      <option key={m.jugadoresPorEquipo} value={m.jugadoresPorEquipo}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Día exacto *</label>
+                  <input
+                    type="date"
+                    required
+                    value={nuevoFechaISO}
+                    onChange={(e) => setNuevoFechaISO(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Hora *</label>
+                  <input
+                    type="time"
+                    required
+                    value={nuevoHora}
+                    onChange={(e) => setNuevoHora(e.target.value)}
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Valor total de la cancha ($)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="100"
+                    value={nuevoValorCancha}
+                    onChange={(e) => setNuevoValorCancha(e.target.value)}
+                    placeholder="Ej: 84000"
+                    className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-xs text-amber-950">
+                  {Number(nuevoValorCancha) > 0 ? (
+                    <span>
+                      Por jugador ({Number(nuevoJugadoresPorEquipo) * 2} tit.):{' '}
+                      <strong className="text-emerald-800 text-sm">
+                        {formatearMoneda(Math.round(Number(nuevoValorCancha) / (Number(nuevoJugadoresPorEquipo) * 2)))}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span className="text-slate-500">Opcional: calcula el valor por jugador</span>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Nombre de la Cancha *</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={nuevoCancha}
+                    onChange={(e) => setNuevoCancha(e.target.value)}
+                    placeholder="Ej: Esquina Velez"
+                    className="flex-1 border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => abrirBuscadorMaps(nuevoCancha, nuevoUbicacionMaps)}
+                    className="px-3 py-2 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-xl text-xs font-bold flex items-center gap-1.5 shrink-0"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    Maps
+                    <ExternalLink className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Ubicación fijada (link de Google Maps o dirección)
+                </label>
+                <input
+                  type="text"
+                  value={nuevoUbicacionMaps}
+                  onChange={(e) => setNuevoUbicacionMaps(e.target.value)}
+                  placeholder="https://maps.app.goo.gl/... o dirección"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setModalNuevoPartidoAbierto(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={creandoPartido}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+                >
+                  {creandoPartido ? 'Creando...' : 'Abrir Convocatoria'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* MODAL EDITAR FICHA PERSONAL + FOTO DE PERFIL */}
       {modalEditarAbierto && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
@@ -2325,7 +2800,6 @@ export default function App() {
             </div>
 
             <form onSubmit={guardarFicha} className="space-y-3.5">
-              {/* SELECTOR DE FOTO DE PERFIL */}
               <div className="flex flex-col items-center gap-2">
                 <label className="relative cursor-pointer group">
                   {formFotoUrl ? (
