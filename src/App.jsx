@@ -4,7 +4,7 @@ import {
   Shuffle, Sparkles, UserPlus, UserMinus, RotateCcw,
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
   ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon,
-  Plus, Trash2, DollarSign
+  Plus, Trash2, DollarSign, ArrowUp, ArrowDown, ArrowLeftRight
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
@@ -37,6 +37,15 @@ const POS_CONFIG = {
   Delantero: { abbr: 'DEL', bg: 'bg-rose-100', text: 'text-rose-800', border: 'border-rose-300', dot: 'bg-rose-500' },
   'Sin definir': { abbr: 'S/D', bg: 'bg-slate-100', text: 'text-slate-700', border: 'border-slate-300', dot: 'bg-slate-400' },
 };
+
+function mezclarArrayReal(lista) {
+  const copia = [...lista];
+  for (let i = copia.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copia[i], copia[j]] = [copia[j], copia[i]];
+  }
+  return copia;
+}
 
 function formatearMoneda(valor) {
   const num = Number(valor) || 0;
@@ -268,7 +277,6 @@ export default function App() {
         .sort((a, b) => (a.fechaISO || '').localeCompare(b.fechaISO || ''));
 
       if (lista.length === 0) {
-        // Migrar desde partido_actual/proximo si existía o crear el partido base
         const legacyRef = doc(db, 'partido_actual', 'proximo');
         const legacySnap = await getDoc(legacyRef);
         const defISO = obtenerProximoJuevesISO();
@@ -378,7 +386,7 @@ export default function App() {
   const valorTotalCancha = Number(partido.valorCancha) || 0;
   const valorPorJugador = valorTotalCancha > 0 ? Math.round(valorTotalCancha / cupoTitulares) : 0;
 
-  // Lista combinada para navegar con flechas < >
+  // Navegación con flechas
   const opcionesNavegacion = useMemo(() => {
     const items = [];
     partidosActivos.forEach((p) => {
@@ -474,7 +482,7 @@ export default function App() {
     }
   };
 
-  // --- CREAR / ELIMINAR PARTIDO EN PARALELO (ADMIN / MASTER) ---
+  // --- CREAR / ELIMINAR PARTIDO EN PARALELO ---
   const abrirModalNuevoPartido = () => {
     if (!esAdminOMaster) return;
     setNuevoFechaISO(obtenerProximoSabadoISO());
@@ -895,7 +903,7 @@ export default function App() {
     mostrarNotif('Lista, valor y ubicación copiados para WhatsApp');
   };
 
-  // --- ARMADOR INTELIGENTE DE EQUIPOS (INCLUYE 'Sin definir') ---
+  // --- ARMADOR INTELIGENTE DE EQUIPOS (SOLO ADMIN / MASTER) ---
   const armarEquiposBalanceados = async () => {
     if (!esAdminOMaster || titulares.length < 2 || !partidoActivoSeleccionado) return;
 
@@ -913,12 +921,13 @@ export default function App() {
     });
 
     Object.keys(grupos).forEach((pos) => {
-      grupos[pos].sort((a, b) => {
+      // Primero mezclamos al azar para variar empates de puntaje, luego ordenamos por puntos
+      const desordenados = mezclarArrayReal(grupos[pos]);
+      grupos[pos] = desordenados.sort((a, b) => {
         if ((b.puntos || 0) !== (a.puntos || 0)) return (b.puntos || 0) - (a.puntos || 0);
         const efA = a.pj > 0 ? a.puntos / a.pj : 0;
         const efB = b.pj > 0 ? b.puntos / b.pj : 0;
-        if (efB !== efA) return efB - efA;
-        return Math.random() - 0.5;
+        return efB - efA;
       });
     });
 
@@ -970,22 +979,55 @@ export default function App() {
       }
     });
 
-    await updateDoc(doc(db, 'partidos_activos', partido.id), {
-      equipoAIds: eqA.map((j) => j.id),
-      equipoBIds: eqB.map((j) => j.id),
-    });
-    mostrarNotif('Equipos balanceados por posición y puntos de tabla');
+    try {
+      await updateDoc(doc(db, 'partidos_activos', partido.id), {
+        equipoAIds: eqA.map((j) => j.id),
+        equipoBIds: eqB.map((j) => j.id),
+      });
+      mostrarNotif('Equipos balanceados por posición y puntos de tabla');
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al guardar los equipos en Firebase');
+    }
   };
 
   const armarEquiposAzar = async () => {
     if (!esAdminOMaster || titulares.length < 2 || !partidoActivoSeleccionado) return;
-    const mezclados = [...titulares].sort(() => Math.random() - 0.5);
+    const prevA = (partido.equipoAIds || []).join(',');
+    let mezclados = mezclarArrayReal(titulares);
     const mitad = Math.ceil(mezclados.length / 2);
-    await updateDoc(doc(db, 'partidos_activos', partido.id), {
-      equipoAIds: mezclados.slice(0, mitad).map((j) => j.id),
-      equipoBIds: mezclados.slice(mitad).map((j) => j.id),
-    });
-    mostrarNotif('Equipos mezclados al azar');
+
+    // Garantizar que si ya había equipos armados, el nuevo sorteo cambie la formación
+    let intentos = 0;
+    while (mezclados.slice(0, mitad).map((j) => j.id).join(',') === prevA && intentos < 6) {
+      mezclados = mezclarArrayReal(titulares);
+      intentos++;
+    }
+
+    try {
+      await updateDoc(doc(db, 'partidos_activos', partido.id), {
+        equipoAIds: mezclados.slice(0, mitad).map((j) => j.id),
+        equipoBIds: mezclados.slice(mitad).map((j) => j.id),
+      });
+      mostrarNotif('Equipos mezclados al azar');
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al mezclar los equipos');
+    }
+  };
+
+  const limpiarEquiposArmados = async () => {
+    if (!esAdminOMaster || !partidoActivoSeleccionado) return;
+    try {
+      await updateDoc(doc(db, 'partidos_activos', partido.id), {
+        equipoAIds: [],
+        equipoBIds: [],
+      });
+      mostrarNotif('Formaciones limpiadas. Todos volvieron a "Sin asignar"');
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al limpiar los equipos');
+    }
   };
 
   const moverJugadorDeEquipo = async (id, destino) => {
@@ -994,10 +1036,33 @@ export default function App() {
     let b = (partido.equipoBIds || []).filter((x) => x !== id);
     if (destino === 'A') a.push(id);
     if (destino === 'B') b.push(id);
-    await updateDoc(doc(db, 'partidos_activos', partido.id), {
-      equipoAIds: a,
-      equipoBIds: b,
-    });
+    try {
+      await updateDoc(doc(db, 'partidos_activos', partido.id), {
+        equipoAIds: a,
+        equipoBIds: b,
+      });
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al mover al jugador');
+    }
+  };
+
+  const reordenarEnEquipo = async (equipo, index, direccion) => {
+    if (!esAdminOMaster || !partidoActivoSeleccionado) return;
+    const campo = equipo === 'A' ? 'equipoAIds' : 'equipoBIds';
+    const lista = [...(partido[campo] || [])];
+    const nuevoIndex = index + direccion;
+    if (nuevoIndex < 0 || nuevoIndex >= lista.length) return;
+
+    [lista[index], lista[nuevoIndex]] = [lista[nuevoIndex], lista[index]];
+    try {
+      await updateDoc(doc(db, 'partidos_activos', partido.id), {
+        [campo]: lista,
+      });
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al cambiar la posición en la lista');
+    }
   };
 
   // --- CERRAR FECHA Y SUMAR PUNTOS ---
@@ -1051,7 +1116,6 @@ export default function App() {
       timestamp: Date.now(),
     });
 
-    // Si hay otros partidos activos en paralelo, eliminamos el que ya se jugó; si era el único, lo dejamos listo para +7 días
     if (partidosActivos.length > 1) {
       batch.delete(doc(db, 'partidos_activos', partido.id));
     } else {
@@ -1261,7 +1325,7 @@ export default function App() {
                 required
                 value={authUsuario}
                 onChange={(e) => setAuthUsuario(e.target.value)}
-                placeholder="Ej: Pedrito (sin espacios)"
+                placeholder="Ej: julian (sin espacios)"
                 className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -1526,7 +1590,6 @@ export default function App() {
         {/* ================= TAB 1: FECHA (MULTI-PARTIDO + HISTORIAL) ================= */}
         {activeTab === 'fecha' && (
           <>
-            {/* SELECTOR DE PARTIDOS EN PARALELO / HISTORIAL + BOTÓN NUEVO PARTIDO */}
             <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <button
@@ -1592,7 +1655,6 @@ export default function App() {
                 </button>
               </div>
 
-              {/* PÍLDORAS RÁPIDAS SI HAY MÁS DE 1 PARTIDO EN PARALELO + BOTÓN + NUEVO PARTIDO */}
               {(partidosActivos.length > 1 || esAdminOMaster) && (
                 <div className="flex items-center justify-between gap-2 flex-wrap pt-1 border-t border-slate-100">
                   <div className="flex items-center gap-1.5 flex-wrap">
@@ -1682,7 +1744,6 @@ export default function App() {
                             <p className="text-xs text-slate-500 pl-5">{partido.ubicacionMaps}</p>
                           )}
 
-                        {/* VALOR DE CANCHA Y CÁLCULO POR JUGADOR */}
                         {valorTotalCancha > 0 && (
                           <div className="pt-1.5">
                             <div className="inline-flex items-center gap-2 flex-wrap bg-amber-50 border border-amber-200 text-amber-950 px-3 py-1.5 rounded-xl text-xs">
@@ -1772,7 +1833,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* VALOR DE LA CANCHA + CÁLCULO EN VIVO */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1858,7 +1918,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* CONFIRMACIÓN ELIMINAR PARTIDO PARALELO */}
                   {confirmarEliminarPartido && (
                     <div className="mt-3 bg-rose-50 border border-rose-200 rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-2">
                       <p className="text-xs text-rose-900 font-medium">
@@ -2267,39 +2326,54 @@ export default function App() {
             {esAdminOMaster ? (
               <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between flex-wrap gap-1">
-                  <h2 className="font-bold text-slate-800 text-base">
-                    Armador Inteligente · {tituloPartidoActual}
-                  </h2>
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-bold text-slate-800 text-base">
+                      Armador de Equipos · {tituloPartidoActual}
+                    </h2>
+                    <BadgeRol rol={miRol} />
+                  </div>
                   <span className="text-xs text-slate-500">
                     Fútbol {jugadoresPorEquipo} ({titulares.length}/{cupoTitulares})
                   </span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  Equilibra <strong>posiciones</strong> (arqueros, defensores, medios, delanteros y sin definir) y{' '}
-                  <strong>puntaje de tabla</strong>.
+                  Podés armar los equipos automáticamente, volver a sortear al azar, limpiar todo o mover jugadores manualmente entre equipos y puestos.
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <div className="flex flex-wrap gap-2 pt-1">
                   <button
+                    type="button"
                     onClick={armarEquiposBalanceados}
                     disabled={titulares.length < 2}
-                    className="flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition shadow-sm"
+                    className="flex-1 min-w-[200px] flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition shadow-sm"
                   >
-                    <Sparkles className="w-4 h-4 text-amber-300" />
+                    <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
                     Armado Parejo (Posición + Puntos)
                   </button>
                   <button
+                    type="button"
                     onClick={armarEquiposAzar}
                     disabled={titulares.length < 2}
-                    className="flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-900 disabled:bg-slate-300 text-white font-semibold py-2.5 px-4 rounded-xl text-sm transition"
+                    className="flex-1 min-w-[160px] flex items-center justify-center gap-2 bg-slate-800 hover:bg-slate-900 disabled:bg-slate-300 text-white font-semibold py-2.5 px-4 rounded-xl text-xs sm:text-sm transition"
                   >
-                    <Shuffle className="w-4 h-4" />
+                    <Shuffle className="w-4 h-4 shrink-0" />
                     Mezclar al Azar
                   </button>
+                  {(equipoA.length > 0 || equipoB.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={limpiarEquiposArmados}
+                      className="flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 font-semibold py-2.5 px-3.5 rounded-xl text-xs sm:text-sm transition"
+                      title="Vaciar ambos equipos"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Limpiar
+                    </button>
+                  )}
                 </div>
               </div>
             ) : (
               <div className="bg-slate-200/70 border border-slate-300 rounded-2xl p-3.5 text-xs text-slate-600">
-                Solo los usuarios con rol <strong>Admin</strong> o <strong>Master</strong> pueden armar los equipos y cargar el resultado del partido.
+                Solo los usuarios con rol <strong>Master</strong> o <strong>Admin</strong> pueden armar, mezclar, mover jugadores y cargar el resultado del partido.
               </div>
             )}
 
@@ -2323,14 +2397,16 @@ export default function App() {
                         {esAdminOMaster && (
                           <div className="flex gap-1 ml-1">
                             <button
+                              type="button"
                               onClick={() => moverJugadorDeEquipo(j.id, 'A')}
-                              className="px-1.5 py-0.5 bg-blue-600 text-white rounded font-bold"
+                              className="px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white rounded font-bold"
                             >
                               A
                             </button>
                             <button
+                              type="button"
                               onClick={() => moverJugadorDeEquipo(j.id, 'B')}
-                              className="px-1.5 py-0.5 bg-rose-600 text-white rounded font-bold"
+                              className="px-2 py-0.5 bg-rose-600 hover:bg-rose-700 text-white rounded font-bold"
                             >
                               B
                             </button>
@@ -2342,8 +2418,9 @@ export default function App() {
               </div>
             )}
 
-            {/* EQUIPOS A Y B */}
+            {/* EQUIPOS A Y B CON CONTROLES COMPLETOS PARA MASTER / ADMIN */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* EQUIPO A */}
               <div className="bg-white rounded-2xl shadow-sm border-2 border-blue-200 overflow-hidden">
                 <div className="bg-blue-600 text-white px-4 py-3">
                   <div className="flex items-center justify-between">
@@ -2364,22 +2441,46 @@ export default function App() {
                     <p className="text-slate-400 text-xs text-center py-12">Sin jugadores asignados</p>
                   ) : (
                     equipoA.map((j, idx) => (
-                      <div key={j.id} className="px-3.5 py-2.5 flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-blue-600 w-4">{idx + 1}.</span>
+                      <div key={j.id} className="px-3 py-2.5 flex items-center justify-between gap-1 text-sm">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-bold text-blue-600 w-4 shrink-0">{idx + 1}.</span>
                           <AvatarJugador jugador={j} size="sm" />
-                          <span className="font-medium text-slate-800">{nombreCompleto(j)}</span>
+                          <span className="font-medium text-slate-800 truncate">{nombreCompleto(j)}</span>
                           <BadgePosicion posicion={j.posicion} />
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-slate-500 font-medium">{j.puntos || 0} pts</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[11px] text-slate-400 font-medium mr-1 hidden sm:inline">
+                            {j.puntos || 0}p
+                          </span>
                           {esAdminOMaster && (
-                            <button
-                              onClick={() => moverJugadorDeEquipo(j.id, 'B')}
-                              className="text-xs bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700 px-2 py-0.5 rounded font-medium"
-                            >
-                              → B
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => reordenarEnEquipo('A', idx, -1)}
+                                disabled={idx === 0}
+                                className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-25 rounded hover:bg-slate-100"
+                                title="Subir puesto"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => reordenarEnEquipo('A', idx, 1)}
+                                disabled={idx === equipoA.length - 1}
+                                className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-25 rounded hover:bg-slate-100"
+                                title="Bajar puesto"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moverJugadorDeEquipo(j.id, 'B')}
+                                className="inline-flex items-center gap-0.5 text-xs bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 px-2 py-0.5 rounded font-bold transition"
+                                title="Pasar al Equipo B"
+                              >
+                                <ArrowLeftRight className="w-3 h-3" /> B
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -2388,6 +2489,7 @@ export default function App() {
                 </div>
               </div>
 
+              {/* EQUIPO B */}
               <div className="bg-white rounded-2xl shadow-sm border-2 border-rose-200 overflow-hidden">
                 <div className="bg-rose-600 text-white px-4 py-3">
                   <div className="flex items-center justify-between">
@@ -2408,22 +2510,46 @@ export default function App() {
                     <p className="text-slate-400 text-xs text-center py-12">Sin jugadores asignados</p>
                   ) : (
                     equipoB.map((j, idx) => (
-                      <div key={j.id} className="px-3.5 py-2.5 flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-rose-600 w-4">{idx + 1}.</span>
+                      <div key={j.id} className="px-3 py-2.5 flex items-center justify-between gap-1 text-sm">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-bold text-rose-600 w-4 shrink-0">{idx + 1}.</span>
                           <AvatarJugador jugador={j} size="sm" />
-                          <span className="font-medium text-slate-800">{nombreCompleto(j)}</span>
+                          <span className="font-medium text-slate-800 truncate">{nombreCompleto(j)}</span>
                           <BadgePosicion posicion={j.posicion} />
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-slate-500 font-medium">{j.puntos || 0} pts</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[11px] text-slate-400 font-medium mr-1 hidden sm:inline">
+                            {j.puntos || 0}p
+                          </span>
                           {esAdminOMaster && (
-                            <button
-                              onClick={() => moverJugadorDeEquipo(j.id, 'A')}
-                              className="text-xs bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 px-2 py-0.5 rounded font-medium"
-                            >
-                              ← A
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => reordenarEnEquipo('B', idx, -1)}
+                                disabled={idx === 0}
+                                className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-25 rounded hover:bg-slate-100"
+                                title="Subir puesto"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => reordenarEnEquipo('B', idx, 1)}
+                                disabled={idx === equipoB.length - 1}
+                                className="p-1 text-slate-400 hover:text-slate-700 disabled:opacity-25 rounded hover:bg-slate-100"
+                                title="Bajar puesto"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => moverJugadorDeEquipo(j.id, 'A')}
+                                className="inline-flex items-center gap-0.5 text-xs bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 px-2 py-0.5 rounded font-bold transition"
+                                title="Pasar al Equipo A"
+                              >
+                                <ArrowLeftRight className="w-3 h-3" /> A
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
