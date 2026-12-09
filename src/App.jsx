@@ -3,7 +3,7 @@ import {
   Users, Trophy, Calendar, Shield, CheckCircle2, Copy, Check,
   Shuffle, Sparkles, UserPlus, UserMinus, RotateCcw,
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
-  ChevronLeft, ChevronRight, History
+  ChevronLeft, ChevronRight, History, ExternalLink, Navigation
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, updateDoc,
@@ -19,6 +19,14 @@ import { db, auth } from './firebase';
 
 const MASTER_USERNAME = 'julian';
 
+const MODALIDADES = [
+  { jugadoresPorEquipo: 5, label: 'Fútbol 5 (10 titulares)', totalTitulares: 10 },
+  { jugadoresPorEquipo: 6, label: 'Fútbol 6 (12 titulares)', totalTitulares: 12 },
+  { jugadoresPorEquipo: 7, label: 'Fútbol 7 (14 titulares)', totalTitulares: 14 },
+  { jugadoresPorEquipo: 8, label: 'Fútbol 8 (16 titulares)', totalTitulares: 16 },
+  { jugadoresPorEquipo: 11, label: 'Fútbol 11 (22 titulares)', totalTitulares: 22 },
+];
+
 const POSICIONES = ['Arquero', 'Defensor', 'Mediocampista', 'Delantero'];
 
 const POS_CONFIG = {
@@ -30,7 +38,7 @@ const POS_CONFIG = {
 
 function obtenerProximoJuevesISO() {
   const hoy = new Date();
-  const dia = hoy.getDay(); // 4 = jueves
+  const dia = hoy.getDay();
   const diff = (4 - dia + 7) % 7 || 7;
   const prox = new Date(hoy);
   prox.setDate(hoy.getDate() + diff);
@@ -48,6 +56,16 @@ function formatearFechaLarga(fechaISO, hora) {
   ];
   const base = `${dias[fechaObj.getDay()]} ${d} de ${meses[m - 1]}`;
   return hora ? `${base} · ${hora} hs` : base;
+}
+
+function construirUrlMaps(cancha, ubicacionMaps) {
+  const valor = (ubicacionMaps || '').trim();
+  if (valor.startsWith('http://') || valor.startsWith('https://')) {
+    return valor;
+  }
+  const queryTexto = valor || (cancha || '').trim();
+  if (!queryTexto) return null;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryTexto)}`;
 }
 
 function normalizarEmail(usuarioOEmail) {
@@ -88,7 +106,9 @@ export default function App() {
     fechaISO: obtenerProximoJuevesISO(),
     hora: '22:00',
     fecha: formatearFechaLarga(obtenerProximoJuevesISO(), '22:00'),
-    cancha: 'Esquina Velez (Cancha de 7)',
+    cancha: 'Esquina Velez',
+    ubicacionMaps: '',
+    jugadoresPorEquipo: 7,
     titularesIds: [],
     suplentesIds: [],
     equipoAIds: [],
@@ -96,10 +116,10 @@ export default function App() {
   });
   const [historial, setHistorial] = useState([]);
 
-  // Selector en pestaña Fecha: 'proximo' o el ID de un partido del historial
+  // Selector en pestaña Fecha: 'proximo' o ID de partido histórico
   const [vistaFechaId, setVistaFechaId] = useState('proximo');
 
-  // Pantalla Login / Registro
+  // Login / Registro
   const [modoRegistro, setModoRegistro] = useState(false);
   const [authUsuario, setAuthUsuario] = useState('');
   const [authPassword, setAuthPassword] = useState('');
@@ -116,6 +136,8 @@ export default function App() {
   const [tempFechaISO, setTempFechaISO] = useState('');
   const [tempHora, setTempHora] = useState('22:00');
   const [tempCancha, setTempCancha] = useState('');
+  const [tempUbicacionMaps, setTempUbicacionMaps] = useState('');
+  const [tempJugadoresPorEquipo, setTempJugadoresPorEquipo] = useState(7);
 
   // Modal Editar Ficha
   const [modalEditarAbierto, setModalEditarAbierto] = useState(false);
@@ -136,7 +158,7 @@ export default function App() {
     setTimeout(() => setNotificacion(''), 3500);
   };
 
-  // --- ESCUCHAR SESIÓN DE FIREBASE AUTH ---
+  // --- ESCUCHAR SESIÓN ---
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setUsuarioAuth(user);
@@ -145,7 +167,7 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // --- ESCUCHAR DATOS DE FIRESTORE ---
+  // --- ESCUCHAR FIRESTORE ---
   useEffect(() => {
     if (!usuarioAuth) return;
 
@@ -161,6 +183,8 @@ export default function App() {
         setPartido({
           fechaISO: data.fechaISO || obtenerProximoJuevesISO(),
           hora: data.hora || '22:00',
+          jugadoresPorEquipo: data.jugadoresPorEquipo || 7,
+          ubicacionMaps: data.ubicacionMaps || '',
           ...data,
         });
       } else {
@@ -169,7 +193,9 @@ export default function App() {
           fechaISO: defISO,
           hora: '22:00',
           fecha: formatearFechaLarga(defISO, '22:00'),
-          cancha: 'Esquina Velez (Cancha de 7)',
+          cancha: 'Esquina Velez',
+          ubicacionMaps: '',
+          jugadoresPorEquipo: 7,
           titularesIds: [],
           suplentesIds: [],
           equipoAIds: [],
@@ -200,6 +226,10 @@ export default function App() {
   const miRol = miPerfil?.rol || 'jugador';
   const esMaster = miRol === 'master';
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
+
+  // Cupo dinámico según modalidad (5, 6, 7, 8 u 11)
+  const jugadoresPorEquipo = Number(partido.jugadoresPorEquipo) || 7;
+  const cupoTitulares = jugadoresPorEquipo * 2;
 
   // --- LOGIN / REGISTRO ---
   const handleAuthSubmit = async (e) => {
@@ -343,7 +373,6 @@ export default function App() {
     return map;
   }, [tablaOrdenada]);
 
-  // Partido histórico seleccionado en el calendario de la pestaña Fecha
   const partidoHistoricoSeleccionado = useMemo(() => {
     if (vistaFechaId === 'proximo') return null;
     return historial.find((h) => h.id === vistaFechaId) || null;
@@ -445,7 +474,7 @@ export default function App() {
 
     const partidoRef = doc(db, 'partido_actual', 'proximo');
     try {
-      if (titIds.length < 14) {
+      if (titIds.length < cupoTitulares) {
         await updateDoc(partidoRef, {
           titularesIds: [...titIds, idJugador],
           equipoAIds: [],
@@ -478,7 +507,7 @@ export default function App() {
 
     if (nuevosTitulares.includes(idJugador)) {
       nuevosTitulares = nuevosTitulares.filter((tid) => tid !== idJugador);
-      if (nuevosSuplentes.length > 0) {
+      while (nuevosTitulares.length < cupoTitulares && nuevosSuplentes.length > 0) {
         const primerSuplenteId = nuevosSuplentes.shift();
         const suplenteObj = getJugador(primerSuplenteId);
         nuevosTitulares.push(primerSuplenteId);
@@ -504,29 +533,65 @@ export default function App() {
 
   const guardarInfoPartido = async () => {
     if (!esAdminOMaster) return;
+    const nuevaModalidad = Number(tempJugadoresPorEquipo) || 7;
+    const nuevoCupoMax = nuevaModalidad * 2;
     const fechaFormateada = formatearFechaLarga(tempFechaISO, tempHora);
+
+    // Reajustar lista de titulares y suplentes si cambió el tamaño de cancha
+    let titIds = [...(partido.titularesIds || [])];
+    let supIds = [...(partido.suplentesIds || [])];
+
+    if (titIds.length > nuevoCupoMax) {
+      const excedentes = titIds.slice(nuevoCupoMax);
+      titIds = titIds.slice(0, nuevoCupoMax);
+      supIds = [...excedentes, ...supIds];
+    } else if (titIds.length < nuevoCupoMax && supIds.length > 0) {
+      const faltan = nuevoCupoMax - titIds.length;
+      const suben = supIds.slice(0, faltan);
+      supIds = supIds.slice(faltan);
+      titIds = [...titIds, ...suben];
+    }
+
     try {
       await updateDoc(doc(db, 'partido_actual', 'proximo'), {
         fechaISO: tempFechaISO,
         hora: tempHora,
         fecha: fechaFormateada,
-        cancha: tempCancha || partido.cancha,
+        cancha: tempCancha.trim() || partido.cancha,
+        ubicacionMaps: tempUbicacionMaps.trim(),
+        jugadoresPorEquipo: nuevaModalidad,
+        titularesIds: titIds,
+        suplentesIds: supIds,
+        equipoAIds: [],
+        equipoBIds: [],
       });
       setEditandoPartido(false);
-      mostrarNotif('Fecha y sede del próximo partido actualizadas');
+      mostrarNotif(`Partido actualizado: Fútbol ${nuevaModalidad} (${nuevoCupoMax} titulares)`);
     } catch (err) {
       console.error(err);
+      mostrarNotif('Error al guardar cambios del partido');
     }
+  };
+
+  const abrirBuscadorMaps = () => {
+    const busqueda = (tempUbicacionMaps || tempCancha || 'Cancha de futbol').trim();
+    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(busqueda)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
   };
 
   const copiarListaWhatsApp = () => {
     const tituloFecha = partido.fechaISO
       ? formatearFechaLarga(partido.fechaISO, partido.hora)
       : partido.fecha;
-    let texto = `⚽ *FÚTBOL 7 - ${tituloFecha.toUpperCase()}*\n`;
-    texto += `📍 ${partido.cancha}\n\n`;
-    texto += `*TITULARES (${titulares.length}/14):*\n`;
-    for (let i = 0; i < 14; i++) {
+    const urlMaps = construirUrlMaps(partido.cancha, partido.ubicacionMaps);
+
+    let texto = `⚽ *FÚTBOL ${jugadoresPorEquipo} - ${tituloFecha.toUpperCase()}*\n`;
+    texto += `📍 ${partido.cancha} (Cancha de ${jugadoresPorEquipo})\n`;
+    if (urlMaps) {
+      texto += `🗺️ Ubicación: ${urlMaps}\n`;
+    }
+    texto += `\n*TITULARES (${titulares.length}/${cupoTitulares}):*\n`;
+    for (let i = 0; i < cupoTitulares; i++) {
       if (titulares[i]) {
         const pos = POS_CONFIG[titulares[i].posicion]?.abbr || '';
         texto += `${i + 1}. ${nombreCompleto(titulares[i])} (${pos})\n`;
@@ -544,7 +609,7 @@ export default function App() {
     navigator.clipboard.writeText(texto);
     setCopiado(true);
     setTimeout(() => setCopiado(false), 2500);
-    mostrarNotif('Lista copiada para pegar en WhatsApp');
+    mostrarNotif('Lista y ubicación copiadas para WhatsApp');
   };
 
   // --- ARMADOR INTELIGENTE DE EQUIPOS ---
@@ -686,13 +751,14 @@ export default function App() {
       hora: partido.hora || '22:00',
       fecha: fechaTexto,
       cancha: partido.cancha,
+      ubicacionMaps: partido.ubicacionMaps || '',
+      jugadoresPorEquipo,
       resultado,
       equipoA: equipoA.map((j) => ({ id: j.id, nombre: nombreCompleto(j), posicion: j.posicion })),
       equipoB: equipoB.map((j) => ({ id: j.id, nombre: nombreCompleto(j), posicion: j.posicion })),
       timestamp: Date.now(),
     });
 
-    // Avanzar sugerencia de fecha 7 días automáticamente para la próxima semana
     let siguienteISO = obtenerProximoJuevesISO();
     if (partido.fechaISO) {
       const [y, m, d] = partido.fechaISO.split('-').map(Number);
@@ -779,7 +845,7 @@ export default function App() {
   if (cargandoAuth) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center text-slate-500 text-sm">
-        Cargando Fútbol 7...
+        Cargando Fútbol Semanal...
       </div>
     );
   }
@@ -793,7 +859,7 @@ export default function App() {
             <div className="w-14 h-14 bg-emerald-100 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto shadow-sm">
               <Trophy className="w-8 h-8 text-emerald-600" />
             </div>
-            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Fútbol 7 Semanal</h1>
+            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Fútbol Semanal</h1>
             <p className="text-xs text-slate-500">
               {modoRegistro
                 ? 'Creá tu usuario para completar tu ficha y anotarte a los partidos'
@@ -950,6 +1016,7 @@ export default function App() {
   const tituloPartidoActual = partido.fechaISO
     ? formatearFechaLarga(partido.fechaISO, partido.hora)
     : partido.fecha;
+  const enlaceMapsActual = construirUrlMaps(partido.cancha, partido.ubicacionMaps);
 
   // --- APLICACIÓN PRINCIPAL ---
   return (
@@ -962,7 +1029,9 @@ export default function App() {
               <Trophy className="w-5 h-5 text-amber-300" />
             </div>
             <div>
-              <h1 className="font-bold text-base sm:text-lg leading-tight tracking-tight">Fútbol 7 Semanal</h1>
+              <h1 className="font-bold text-base sm:text-lg leading-tight tracking-tight">
+                Fútbol {jugadoresPorEquipo} Semanal
+              </h1>
               <div className="flex items-center gap-1.5 text-emerald-100 text-xs">
                 <span>Hola, {miPerfil ? miPerfil.nombre : extraerUsuarioCorto(usuarioAuth.email)}</span>
                 <BadgeRol rol={miRol} />
@@ -1003,7 +1072,9 @@ export default function App() {
             }`}
           >
             <Calendar className="w-4 h-4" />
-            <span>Fecha ({titulares.length}/14)</span>
+            <span>
+              Fecha ({titulares.length}/{cupoTitulares})
+            </span>
           </button>
 
           <button
@@ -1117,40 +1188,89 @@ export default function App() {
                 <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
                   {!editandoPartido ? (
                     <div className="flex items-start justify-between gap-3">
-                      <div className="space-y-1">
-                        <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                          Próximo Partido · Convocatoria Abierta
-                        </span>
-                        <h2 className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2 pt-1">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                            Próximo Partido · Fútbol {jugadoresPorEquipo}
+                          </span>
+                          <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
+                            {jugadoresPorEquipo} vs {jugadoresPorEquipo}
+                          </span>
+                        </div>
+
+                        <h2 className="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2 pt-0.5">
                           <Clock className="w-5 h-5 text-emerald-600 shrink-0" />
                           <span>{tituloPartidoActual}</span>
                         </h2>
-                        <p className="text-slate-600 text-sm flex items-center gap-2">
-                          <MapPin className="w-4 h-4 text-slate-400 shrink-0" />
-                          <span>{partido.cancha}</span>
-                        </p>
+
+                        <div className="flex items-center gap-2 flex-wrap pt-0.5">
+                          <p className="text-slate-700 font-medium text-sm flex items-center gap-1.5">
+                            <MapPin className="w-4 h-4 text-rose-500 shrink-0" />
+                            <span>{partido.cancha}</span>
+                          </p>
+
+                          {enlaceMapsActual && (
+                            <a
+                              href={enlaceMapsActual}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 px-2.5 py-1 rounded-lg transition"
+                            >
+                              <Navigation className="w-3 h-3" />
+                              Ver en Google Maps
+                            </a>
+                          )}
+                        </div>
+
+                        {partido.ubicacionMaps &&
+                          !partido.ubicacionMaps.startsWith('http://') &&
+                          !partido.ubicacionMaps.startsWith('https://') && (
+                            <p className="text-xs text-slate-500 pl-5">{partido.ubicacionMaps}</p>
+                          )}
                       </div>
+
                       {esAdminOMaster && (
                         <button
                           onClick={() => {
                             setTempFechaISO(partido.fechaISO || obtenerProximoJuevesISO());
                             setTempHora(partido.hora || '22:00');
                             setTempCancha(partido.cancha || '');
+                            setTempUbicacionMaps(partido.ubicacionMaps || '');
+                            setTempJugadoresPorEquipo(jugadoresPorEquipo);
                             setEditandoPartido(true);
                           }}
-                          className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition"
-                          title="Cambiar día, hora o cancha"
+                          className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-slate-100 rounded-lg transition shrink-0"
+                          title="Configurar fecha, cancha, ubicación y modalidad"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
                       )}
                     </div>
                   ) : (
-                    <div className="space-y-3">
-                      <h3 className="font-semibold text-sm text-slate-700">Configurar fecha y cancha del partido</h3>
+                    <div className="space-y-3.5">
+                      <h3 className="font-bold text-sm text-slate-800">Configurar reserva de cancha y modalidad</h3>
+
+                      {/* FILA 1: MODALIDAD + FECHA + HORA */}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Día exacto</label>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Tipo de Cancha (Cupo)
+                          </label>
+                          <select
+                            value={tempJugadoresPorEquipo}
+                            onChange={(e) => setTempJugadoresPorEquipo(Number(e.target.value))}
+                            className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-semibold bg-emerald-50/40 text-slate-800"
+                          >
+                            {MODALIDADES.map((m) => (
+                              <option key={m.jugadoresPorEquipo} value={m.jugadoresPorEquipo}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Día exacto</label>
                           <input
                             type="date"
                             value={tempFechaISO}
@@ -1158,8 +1278,9 @@ export default function App() {
                             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                           />
                         </div>
+
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Hora</label>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Hora</label>
                           <input
                             type="time"
                             value={tempHora}
@@ -1167,18 +1288,50 @@ export default function App() {
                             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                           />
                         </div>
+                      </div>
+
+                      {/* FILA 2: NOMBRE DEL COMPLEJO + BUSCADOR MAPS */}
+                      <div className="space-y-2.5 pt-1">
                         <div>
-                          <label className="block text-[11px] font-semibold text-slate-500 mb-1">Sede / Cancha</label>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Nombre de la Cancha / Predio
+                          </label>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={tempCancha}
+                              onChange={(e) => setTempCancha(e.target.value)}
+                              placeholder="Ej: Esquina Velez"
+                              className="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                            />
+                            <button
+                              type="button"
+                              onClick={abrirBuscadorMaps}
+                              className="px-3 py-2 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition"
+                              title="Abrir Google Maps para buscar el complejo y copiar su link o dirección"
+                            >
+                              <MapPin className="w-3.5 h-3.5" />
+                              Buscar en Maps
+                              <ExternalLink className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                            Ubicación fijada (pegá el link de Google Maps o escribí la dirección)
+                          </label>
                           <input
                             type="text"
-                            value={tempCancha}
-                            onChange={(e) => setTempCancha(e.target.value)}
-                            placeholder="Ej: Esquina Velez (Cancha de 7)"
+                            value={tempUbicacionMaps}
+                            onChange={(e) => setTempUbicacionMaps(e.target.value)}
+                            placeholder="Ej: https://maps.app.goo.gl/... o Av. Juan B. Justo 9200, Liniers"
                             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                           />
                         </div>
                       </div>
-                      <div className="flex justify-end gap-2">
+
+                      <div className="flex justify-end gap-2 pt-1">
                         <button
                           onClick={() => setEditandoPartido(false)}
                           className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-lg"
@@ -1187,30 +1340,39 @@ export default function App() {
                         </button>
                         <button
                           onClick={guardarInfoPartido}
-                          className="px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 flex items-center gap-1"
+                          className="px-3.5 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 flex items-center gap-1"
                         >
-                          <Save className="w-3.5 h-3.5" /> Guardar Fecha
+                          <Save className="w-3.5 h-3.5" /> Guardar Partido
                         </button>
                       </div>
                     </div>
                   )}
 
-                  {/* Barra de cupo */}
+                  {/* Barra de cupo dinámico */}
                   <div className="mt-4 pt-3 border-t border-slate-100">
                     <div className="flex justify-between text-xs font-medium mb-1.5">
                       <span className="text-slate-600">
-                        Cupo titulares: <strong className="text-slate-900">{titulares.length} de 14</strong>
+                        Cupo titulares (Fútbol {jugadoresPorEquipo}):{' '}
+                        <strong className="text-slate-900">
+                          {titulares.length} de {cupoTitulares}
+                        </strong>
                       </span>
-                      <span className={titulares.length === 14 ? 'text-emerald-600 font-semibold' : 'text-amber-600'}>
-                        {titulares.length === 14 ? '¡Lista completa!' : `Faltan ${14 - titulares.length}`}
+                      <span
+                        className={
+                          titulares.length >= cupoTitulares ? 'text-emerald-600 font-semibold' : 'text-amber-600'
+                        }
+                      >
+                        {titulares.length >= cupoTitulares
+                          ? '¡Lista completa!'
+                          : `Faltan ${cupoTitulares - titulares.length}`}
                       </span>
                     </div>
                     <div className="w-full bg-slate-100 h-2.5 rounded-full overflow-hidden">
                       <div
                         className={`h-full transition-all duration-300 ${
-                          titulares.length === 14 ? 'bg-emerald-500' : 'bg-amber-400'
+                          titulares.length >= cupoTitulares ? 'bg-emerald-500' : 'bg-amber-400'
                         }`}
-                        style={{ width: `${Math.min(100, (titulares.length / 14) * 100)}%` }}
+                        style={{ width: `${Math.min(100, (titulares.length / cupoTitulares) * 100)}%` }}
                       />
                     </div>
                   </div>
@@ -1224,8 +1386,8 @@ export default function App() {
                       <p className="text-xs text-slate-500">
                         {estoyAnotado
                           ? 'Ya estás en la lista del partido.'
-                          : titulares.length < 14
-                          ? 'Hay lugar disponible entre los 14 titulares.'
+                          : titulares.length < cupoTitulares
+                          ? `Hay lugar disponible entre los ${cupoTitulares} titulares.`
                           : 'Cupo titular lleno: entrás como suplente.'}
                       </p>
                     </div>
@@ -1236,7 +1398,7 @@ export default function App() {
                         className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shrink-0 shadow-sm"
                       >
                         <UserPlus className="w-4 h-4" />
-                        {titulares.length < 14 ? 'Anotarme' : 'Ir a Suplentes'}
+                        {titulares.length < cupoTitulares ? 'Anotarme' : 'Ir a Suplentes'}
                       </button>
                     ) : (
                       <button
@@ -1280,10 +1442,12 @@ export default function App() {
                   )}
                 </div>
 
-                {/* LISTA DE TITULARES */}
+                {/* LISTA DE TITULARES DINÁMICA */}
                 <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                   <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                    <h3 className="font-bold text-slate-800 text-sm">Titulares ({titulares.length}/14)</h3>
+                    <h3 className="font-bold text-slate-800 text-sm">
+                      Titulares ({titulares.length}/{cupoTitulares})
+                    </h3>
                     <button
                       onClick={copiarListaWhatsApp}
                       className="flex items-center gap-1.5 text-xs font-semibold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 px-3 py-1.5 rounded-lg transition"
@@ -1294,7 +1458,7 @@ export default function App() {
                   </div>
 
                   <div className="divide-y divide-slate-100">
-                    {Array.from({ length: 14 }).map((_, idx) => {
+                    {Array.from({ length: cupoTitulares }).map((_, idx) => {
                       const jugador = titulares[idx];
                       const esMiFila = jugador?.id === usuarioAuth.uid;
                       const puedeBajarlo = jugador && (esMiFila || esAdminOMaster);
@@ -1418,7 +1582,7 @@ export default function App() {
                   <div className="flex items-start justify-between gap-2 flex-wrap">
                     <div>
                       <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">
-                        Partido Finalizado · Historial
+                        Partido Finalizado · Fútbol {partidoHistoricoSeleccionado.jugadoresPorEquipo || 7}
                       </span>
                       <h2 className="text-lg sm:text-xl font-bold text-slate-900 mt-1.5">
                         {partidoHistoricoSeleccionado.fecha}
@@ -1440,7 +1604,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* BANNER DE RESULTADO (SIN GOLES, SOLO GANADOR O EMPATE) */}
+                  {/* BANNER DE RESULTADO */}
                   <div
                     className={`rounded-xl p-3.5 text-center font-extrabold text-sm sm:text-base border ${
                       partidoHistoricoSeleccionado.resultado === 'A'
@@ -1458,7 +1622,6 @@ export default function App() {
 
                 {/* FORMACIONES QUE JUGARON ESE DÍA */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* EQUIPO A HISTÓRICO */}
                   <div
                     className={`bg-white rounded-2xl shadow-sm border-2 overflow-hidden ${
                       partidoHistoricoSeleccionado.resultado === 'A' ? 'border-blue-500' : 'border-blue-200'
@@ -1491,7 +1654,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* EQUIPO B HISTÓRICO */}
                   <div
                     className={`bg-white rounded-2xl shadow-sm border-2 overflow-hidden ${
                       partidoHistoricoSeleccionado.resultado === 'B' ? 'border-rose-500' : 'border-rose-200'
@@ -1535,8 +1697,12 @@ export default function App() {
             {esAdminOMaster ? (
               <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-bold text-slate-800 text-base">Armador Inteligente de Equipos</h2>
-                  <span className="text-xs text-slate-500">{titulares.length} convocados</span>
+                  <h2 className="font-bold text-slate-800 text-base">
+                    Armador Inteligente (Fútbol {jugadoresPorEquipo})
+                  </h2>
+                  <span className="text-xs text-slate-500">
+                    {titulares.length}/{cupoTitulares} convocados
+                  </span>
                 </div>
                 <p className="text-xs text-slate-500">
                   Equilibra <strong>posiciones</strong> (arqueros, defensores, medios y delanteros) y{' '}
@@ -1612,7 +1778,7 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <h3 className="font-bold text-base">Equipo A (Claro)</h3>
                     <span className="text-xs bg-blue-700 px-2.5 py-1 rounded-full font-semibold">
-                      {equipoA.length} jug · {statsEquipoA.pts} pts
+                      {equipoA.length}/{jugadoresPorEquipo} jug · {statsEquipoA.pts} pts
                     </span>
                   </div>
                   {equipoA.length > 0 && (
@@ -1655,7 +1821,7 @@ export default function App() {
                   <div className="flex items-center justify-between">
                     <h3 className="font-bold text-base">Equipo B (Oscuro)</h3>
                     <span className="text-xs bg-rose-700 px-2.5 py-1 rounded-full font-semibold">
-                      {equipoB.length} jug · {statsEquipoB.pts} pts
+                      {equipoB.length}/{jugadoresPorEquipo} jug · {statsEquipoB.pts} pts
                     </span>
                   </div>
                   {equipoB.length > 0 && (
