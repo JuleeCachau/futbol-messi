@@ -24,7 +24,7 @@ import {
 import { db, auth } from './firebase';
 
 const MASTER_USERNAME = 'julian';
-const MASTER_EMAIL = 'juliancachau@gmail.com'; // Opcional: reemplazá por tu correo real en minúsculas
+const MASTER_EMAIL = 'juliancachau@gmail.com';
 const ITEMS_POR_PAGINA_HISTORIAL = 5;
 const ITEMS_POR_PAGINA_TABLA = 10;
 
@@ -140,12 +140,6 @@ function construirUrlMaps(cancha, ubicacionMaps) {
   const queryTexto = valor || (cancha || '').trim();
   if (!queryTexto) return null;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryTexto)}`;
-}
-
-function normalizarEmailAuth(usuarioOEmail) {
-  const limpio = usuarioOEmail.trim().toLowerCase().replace(/\s+/g, '');
-  if (limpio.includes('@')) return limpio;
-  return `${limpio}@futbolmessi.app`;
 }
 
 function limpiarUsuarioInput(usuario) {
@@ -396,7 +390,7 @@ export default function App() {
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
   const temporadaActualNum = Number(configGrupo.temporadaActual) || 1;
 
-  // Sincronizar automáticamente mailVerificado si el usuario verificó su correo en Firebase Auth
+  // Sincronizar automáticamente mailVerificado y email en Firestore cuando Firebase Auth confirma el correo
   useEffect(() => {
     if (!usuarioAuth || !miPerfil) return;
     if (usuarioAuth.emailVerified && (!miPerfil.mailVerificado || miPerfil.email !== usuarioAuth.email)) {
@@ -712,7 +706,7 @@ export default function App() {
     }
   };
 
-  // --- LOGIN / REGISTRO / RECUPERACIÓN (SIN CREACIÓN DE PERFILES FANTASMA) ---
+  // --- LOGIN / REGISTRO / RECUPERACIÓN (CON RESPALDO DE MÚLTIPLES CORREOS Y SIN PERFILES FANTASMA) ---
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
@@ -799,28 +793,48 @@ export default function App() {
 
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
-        // LOGIN ESTRICTO: nunca crea un perfil vacío si no existe en Firestore
+        // LOGIN CON BÚSQUEDA DE CANDIDATOS (EVITA DESFASAJES ENTRE USUARIO Y MAIL)
         const entrada = authLoginInput.trim().toLowerCase();
-        let emailParaLogin = normalizarEmailAuth(entrada);
+        const candidatosEmail = [];
 
-        if (!entrada.includes('@')) {
+        if (entrada.includes('@')) {
+          candidatosEmail.push(entrada);
+        } else {
           try {
             const qUser = query(collection(db, 'jugadores'), where('usuario', '==', entrada));
             const snapUser = await getDocs(qUser);
             if (!snapUser.empty) {
               const datosJug = snapUser.docs[0].data();
-              if (datosJug.email) {
-                emailParaLogin = datosJug.email;
-              } else if (datosJug.mail && esEmailReal(datosJug.mail)) {
-                emailParaLogin = datosJug.mail;
+              if (datosJug.email) candidatosEmail.push(datosJug.email);
+              if (datosJug.mail && esEmailReal(datosJug.mail) && !candidatosEmail.includes(datosJug.mail)) {
+                candidatosEmail.push(datosJug.mail);
               }
             }
           } catch {
-            // Continúa con el formato por defecto si la consulta falla
+            // Continúa con el respaldo si la consulta falla
+          }
+
+          const fallbackEmail = `${entrada}@futbolmessi.app`;
+          if (!candidatosEmail.includes(fallbackEmail)) {
+            candidatosEmail.push(fallbackEmail);
           }
         }
 
-        const cred = await signInWithEmailAndPassword(auth, emailParaLogin, authPassword);
+        let cred = null;
+        let ultimoError = null;
+        for (const emailIntento of candidatosEmail) {
+          try {
+            cred = await signInWithEmailAndPassword(auth, emailIntento, authPassword);
+            break;
+          } catch (eLogin) {
+            ultimoError = eLogin;
+          }
+        }
+
+        if (!cred) {
+          throw ultimoError || new Error('auth/invalid-credential');
+        }
+
         const docRef = doc(db, 'jugadores', cred.user.uid);
         const snap = await getDoc(docRef);
 
@@ -841,12 +855,22 @@ export default function App() {
           return;
         }
 
+        const updates = {};
+        if (cred.user.email && data.email !== cred.user.email) {
+          updates.email = cred.user.email;
+          if (esEmailReal(cred.user.email)) {
+            updates.mail = cred.user.email;
+          }
+        }
         const mailDetectado = obtenerMailRealDeJugador(data, cred.user);
         if (mailDetectado && !data.mail) {
-          await updateDoc(docRef, {
-            mail: mailDetectado,
-            usuario: data.usuario?.includes('@') ? data.usuario.split('@')[0] : data.usuario,
-          });
+          updates.mail = mailDetectado;
+          if (data.usuario?.includes('@')) {
+            updates.usuario = data.usuario.split('@')[0];
+          }
+        }
+        if (Object.keys(updates).length > 0) {
+          await updateDoc(docRef, updates);
         }
       }
     } catch (err) {
@@ -1179,7 +1203,7 @@ export default function App() {
       }
 
       setMensajeVerificacionMail(
-        `✅ Te enviamos un correo de verificación a ${mailLimpio}. Abrí el enlace que recibiste y luego tocá el botón de actualizar (↻) o volvé a iniciar sesión.`
+        `✅ Te enviamos un correo de verificación a ${mailLimpio} (revisá también la carpeta Spam/Correo no deseado). Abrí el enlace que recibiste y luego tocá el botón de actualizar (↻) o volvé a iniciar sesión.`
       );
     } catch (err) {
       console.error(err);
@@ -1946,7 +1970,6 @@ export default function App() {
                   <span className="text-[11px] text-slate-400">Foto de perfil (opcional)</span>
                 </div>
 
-                {/* CAMPO USUARIO Y CAMPO MAIL SEPARADOS */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2036,7 +2059,7 @@ export default function App() {
                   • Si cargaste un <strong>mail real</strong>, te enviamos un enlace/código de verificación a tu correo para crear una contraseña nueva.
                 </p>
                 <p>
-                  • Si no cargaste mail, avisale al Master (Julian) para que te blanquee la clave.
+                  • Si no cargaste mail, avisale al Master (Julián) para que te blanquee la clave.
                 </p>
               </div>
             )}
@@ -3766,7 +3789,6 @@ export default function App() {
                       <div className="flex items-center gap-3 min-w-0 flex-1">
                         <AvatarJugador jugador={j} size="md" />
                         <div className="min-w-0 flex-1 space-y-1">
-                          {/* RENGLÓN 1: NOMBRE APELLIDO (+ BADGE ROL SI TIENE) */}
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-slate-800 text-sm truncate">
                               {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
@@ -3784,7 +3806,6 @@ export default function App() {
                             )}
                           </div>
 
-                          {/* RENGLÓN 2: POSICIÓN (BADGE) + TELÉFONO SI LO AGREGARON */}
                           <div className="flex items-center gap-2 flex-wrap min-h-[22px]">
                             <BadgePosicion posicion={j.posicion} />
                             {j.telefono && (
