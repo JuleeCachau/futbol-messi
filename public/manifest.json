@@ -1,15 +1,22 @@
 {
-    "short_name": "Fútbol 7",
-    "name": "Fútbol Semanal",
-    "icons": [
-        {
-            "src": "[https://cdn-icons-png.flaticon.com/512/53/53283.png](https://cdn-icons-png.flaticon.com/512/53/53283.png)",
-            "sizes": "512x512",
-            "type": "image/png"
-        }
-    ],
-    "start_url": "/",
-    "display": "standalone",
-    "theme_color": "#047857",
-    "background_color": "#f1f5f9"
+  "short_name": "Chiquimafia",
+  "name": "Liga Chiquimafia - Fútbol Semanal",
+  "icons": [
+    {
+      "src": "/logo-chiquimafia.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logo-chiquimafia.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#047857",
+  "background_color": "#091e42"
 }
