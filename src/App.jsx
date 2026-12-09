@@ -3,7 +3,7 @@ import {
   Users, Trophy, Calendar, Shield, CheckCircle2, Copy, Check,
   Shuffle, Sparkles, UserPlus, UserMinus, RotateCcw,
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
-  ChevronLeft, ChevronRight, History, ExternalLink, Navigation
+  ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, updateDoc,
@@ -35,6 +35,34 @@ const POS_CONFIG = {
   Mediocampista: { abbr: 'MED', bg: 'bg-emerald-100', text: 'text-emerald-800', border: 'border-emerald-300', dot: 'bg-emerald-500' },
   Delantero: { abbr: 'DEL', bg: 'bg-rose-100', text: 'text-rose-800', border: 'border-rose-300', dot: 'bg-rose-500' },
 };
+
+// Comprime y recorta la imagen al centro (cuadrada) para guardarla liviana en Firestore (~25 KB)
+function procesarImagenAString(file, maxSize = 240, calidad = 0.82) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = maxSize;
+        canvas.height = maxSize;
+        const ctx = canvas.getContext('2d');
+
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, maxSize, maxSize);
+        const dataUrl = canvas.toDataURL('image/jpeg', calidad);
+        resolve(dataUrl);
+      };
+      img.onerror = reject;
+      img.src = e.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
 
 function obtenerProximoJuevesISO() {
   const hoy = new Date();
@@ -92,7 +120,15 @@ function calcularEdad(fechaNac) {
 }
 
 function nombreCompleto(j) {
-  return `${j.nombre || ''} ${j.apellido || ''}`.trim();
+  return `${j?.nombre || ''} ${j?.apellido || ''}`.trim();
+}
+
+function obtenerIniciales(j) {
+  const n = (j?.nombre || '').trim();
+  const a = (j?.apellido || '').trim();
+  if (n && a) return `${n[0]}${a[0]}`.toUpperCase();
+  if (n) return n.slice(0, 2).toUpperCase();
+  return '?';
 }
 
 export default function App() {
@@ -102,6 +138,10 @@ export default function App() {
 
   // Datos sincronizados desde Firestore
   const [jugadores, setJugadores] = useState([]);
+  const [configGrupo, setConfigGrupo] = useState({
+    nombreGrupo: 'Fútbol Semanal',
+    logoUrl: '',
+  });
   const [partido, setPartido] = useState({
     fechaISO: obtenerProximoJuevesISO(),
     hora: '22:00',
@@ -127,6 +167,7 @@ export default function App() {
   const [regApellido, setRegApellido] = useState('');
   const [regFechaNac, setRegFechaNac] = useState('1995-01-01');
   const [regPosicion, setRegPosicion] = useState('Mediocampista');
+  const [regFotoUrl, setRegFotoUrl] = useState('');
   const [authError, setAuthError] = useState('');
   const [procesandoAuth, setProcesandoAuth] = useState(false);
 
@@ -139,14 +180,21 @@ export default function App() {
   const [tempUbicacionMaps, setTempUbicacionMaps] = useState('');
   const [tempJugadoresPorEquipo, setTempJugadoresPorEquipo] = useState(7);
 
-  // Modal Editar Ficha
+  // Modal Editar Ficha de Jugador
   const [modalEditarAbierto, setModalEditarAbierto] = useState(false);
   const [jugadorEditandoId, setJugadorEditandoId] = useState(null);
   const [formNombre, setFormNombre] = useState('');
   const [formApellido, setFormApellido] = useState('');
   const [formFechaNac, setFormFechaNac] = useState('');
   const [formPosicion, setFormPosicion] = useState('Mediocampista');
+  const [formFotoUrl, setFormFotoUrl] = useState('');
   const [guardandoFicha, setGuardandoFicha] = useState(false);
+
+  // Modal Logo y Nombre del Grupo (Solo Master)
+  const [modalLogoAbierto, setModalLogoAbierto] = useState(false);
+  const [tempNombreGrupo, setTempNombreGrupo] = useState('');
+  const [tempLogoUrl, setTempLogoUrl] = useState('');
+  const [guardandoLogo, setGuardandoLogo] = useState(false);
 
   // Feedback UI
   const [copiado, setCopiado] = useState(false);
@@ -167,7 +215,27 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // --- ESCUCHAR FIRESTORE ---
+  // --- ESCUCHAR CONFIGURACIÓN DEL GRUPO (PÚBLICA PARA VER LOGO EN LOGIN) ---
+  useEffect(() => {
+    const configRef = doc(db, 'configuracion', 'general');
+    const unsubConfig = onSnapshot(
+      configRef,
+      (docSnap) => {
+        if (docSnap.exists()) {
+          setConfigGrupo({
+            nombreGrupo: docSnap.data().nombreGrupo || 'Fútbol Semanal',
+            logoUrl: docSnap.data().logoUrl || '',
+          });
+        }
+      },
+      () => {
+        // Si las reglas aún no permiten lectura pública de config, ignora hasta el login
+      }
+    );
+    return () => unsubConfig();
+  }, []);
+
+  // --- ESCUCHAR FIRESTORE CUANDO HAY SESIÓN ---
   useEffect(() => {
     if (!usuarioAuth) return;
 
@@ -227,9 +295,72 @@ export default function App() {
   const esMaster = miRol === 'master';
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
 
-  // Cupo dinámico según modalidad (5, 6, 7, 8 u 11)
   const jugadoresPorEquipo = Number(partido.jugadoresPorEquipo) || 7;
   const cupoTitulares = jugadoresPorEquipo * 2;
+
+  // --- MANEJO DE SUBIDA DE IMÁGENES ---
+  const handleSeleccionarFotoRegistro = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const comprimida = await procesarImagenAString(file, 220, 0.8);
+      setRegFotoUrl(comprimida);
+    } catch {
+      mostrarNotif('No se pudo procesar la imagen');
+    }
+  };
+
+  const handleSeleccionarFotoFicha = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const comprimida = await procesarImagenAString(file, 220, 0.8);
+      setFormFotoUrl(comprimida);
+    } catch {
+      mostrarNotif('No se pudo procesar la imagen');
+    }
+  };
+
+  const handleSeleccionarLogoGrupo = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const comprimida = await procesarImagenAString(file, 260, 0.85);
+      setTempLogoUrl(comprimida);
+    } catch {
+      mostrarNotif('No se pudo procesar el logo');
+    }
+  };
+
+  const abrirModalLogo = () => {
+    if (!esMaster) return;
+    setTempNombreGrupo(configGrupo.nombreGrupo || 'Fútbol Semanal');
+    setTempLogoUrl(configGrupo.logoUrl || '');
+    setModalLogoAbierto(true);
+  };
+
+  const guardarLogoGrupo = async (e) => {
+    e.preventDefault();
+    if (!esMaster) return;
+    setGuardandoLogo(true);
+    try {
+      await setDoc(
+        doc(db, 'configuracion', 'general'),
+        {
+          nombreGrupo: tempNombreGrupo.trim() || 'Fútbol Semanal',
+          logoUrl: tempLogoUrl || '',
+        },
+        { merge: true }
+      );
+      mostrarNotif('Logo y nombre del grupo actualizados');
+      setModalLogoAbierto(false);
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al guardar el logo. Revisá las reglas de Firestore.');
+    } finally {
+      setGuardandoLogo(false);
+    }
+  };
 
   // --- LOGIN / REGISTRO ---
   const handleAuthSubmit = async (e) => {
@@ -262,6 +393,7 @@ export default function App() {
           apellido: regApellido.trim(),
           fechaNacimiento: regFechaNac,
           posicion: regPosicion,
+          fotoUrl: regFotoUrl || '',
           rol: rolAsignado,
           pj: 0,
           pg: 0,
@@ -283,6 +415,7 @@ export default function App() {
             apellido: '',
             fechaNacimiento: '1995-01-01',
             posicion: 'Mediocampista',
+            fotoUrl: '',
             rol: rolAsignado,
             pj: 0,
             pg: 0,
@@ -417,6 +550,7 @@ export default function App() {
     setFormApellido(jugador.apellido || '');
     setFormFechaNac(jugador.fechaNacimiento || '1995-01-01');
     setFormPosicion(jugador.posicion || 'Mediocampista');
+    setFormFotoUrl(jugador.fotoUrl || '');
     setModalEditarAbierto(true);
   };
 
@@ -430,8 +564,9 @@ export default function App() {
         apellido: formApellido.trim(),
         fechaNacimiento: formFechaNac,
         posicion: formPosicion,
+        fotoUrl: formFotoUrl || '',
       });
-      mostrarNotif('Datos personales actualizados');
+      mostrarNotif('Ficha y foto actualizadas');
       setModalEditarAbierto(false);
     } catch (err) {
       console.error(err);
@@ -537,7 +672,6 @@ export default function App() {
     const nuevoCupoMax = nuevaModalidad * 2;
     const fechaFormateada = formatearFechaLarga(tempFechaISO, tempHora);
 
-    // Reajustar lista de titulares y suplentes si cambió el tamaño de cancha
     let titIds = [...(partido.titularesIds || [])];
     let supIds = [...(partido.suplentesIds || [])];
 
@@ -585,7 +719,7 @@ export default function App() {
       : partido.fecha;
     const urlMaps = construirUrlMaps(partido.cancha, partido.ubicacionMaps);
 
-    let texto = `⚽ *FÚTBOL ${jugadoresPorEquipo} - ${tituloFecha.toUpperCase()}*\n`;
+    let texto = `⚽ *${(configGrupo.nombreGrupo || `FÚTBOL ${jugadoresPorEquipo}`).toUpperCase()} - ${tituloFecha.toUpperCase()}*\n`;
     texto += `📍 ${partido.cancha} (Cancha de ${jugadoresPorEquipo})\n`;
     if (urlMaps) {
       texto += `🗺️ Ubicación: ${urlMaps}\n`;
@@ -815,6 +949,33 @@ export default function App() {
     return { pts, promEdad, arqs };
   }, [equipoB]);
 
+  // --- COMPONENTES UI REUTILIZABLES ---
+  const AvatarJugador = ({ jugador, size = 'sm' }) => {
+    const dims =
+      size === 'lg'
+        ? 'w-14 h-14 text-base'
+        : size === 'md'
+        ? 'w-9 h-9 text-xs'
+        : 'w-7 h-7 text-[10px]';
+
+    if (jugador?.fotoUrl) {
+      return (
+        <img
+          src={jugador.fotoUrl}
+          alt={nombreCompleto(jugador)}
+          className={`${dims} rounded-full object-cover border border-slate-200 shrink-0 bg-slate-100`}
+        />
+      );
+    }
+    return (
+      <div
+        className={`${dims} rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center border border-emerald-200 shrink-0`}
+      >
+        {obtenerIniciales(jugador)}
+      </div>
+    );
+  };
+
   const BadgePosicion = ({ posicion }) => {
     const cfg = POS_CONFIG[posicion] || POS_CONFIG.Mediocampista;
     return (
@@ -845,7 +1006,7 @@ export default function App() {
   if (cargandoAuth) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center text-slate-500 text-sm">
-        Cargando Fútbol Semanal...
+        Cargando {configGrupo.nombreGrupo}...
       </div>
     );
   }
@@ -854,15 +1015,23 @@ export default function App() {
   if (!usuarioAuth) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-emerald-800 via-emerald-700 to-slate-900 flex items-center justify-center p-4 font-sans">
-        <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-6">
+        <div className="bg-white rounded-3xl max-w-md w-full p-6 sm:p-8 shadow-2xl space-y-5">
           <div className="text-center space-y-2">
-            <div className="w-14 h-14 bg-emerald-100 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto shadow-sm">
-              <Trophy className="w-8 h-8 text-emerald-600" />
-            </div>
-            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Fútbol Semanal</h1>
+            {configGrupo.logoUrl ? (
+              <img
+                src={configGrupo.logoUrl}
+                alt={configGrupo.nombreGrupo}
+                className="w-20 h-20 rounded-2xl object-cover mx-auto shadow-md border-2 border-emerald-100"
+              />
+            ) : (
+              <div className="w-16 h-16 bg-emerald-100 text-emerald-700 rounded-2xl flex items-center justify-center mx-auto shadow-sm">
+                <Trophy className="w-9 h-9 text-emerald-600" />
+              </div>
+            )}
+            <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">{configGrupo.nombreGrupo}</h1>
             <p className="text-xs text-slate-500">
               {modoRegistro
-                ? 'Creá tu usuario para completar tu ficha y anotarte a los partidos'
+                ? 'Creá tu usuario, subí tu foto de perfil y anotate a los partidos'
                 : 'Iniciá sesión con tu usuario y contraseña'}
             </p>
           </div>
@@ -895,6 +1064,32 @@ export default function App() {
           </div>
 
           <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+            {modoRegistro && (
+              <div className="flex flex-col items-center gap-2 pb-1">
+                <label className="relative cursor-pointer group">
+                  {regFotoUrl ? (
+                    <img
+                      src={regFotoUrl}
+                      alt="Vista previa"
+                      className="w-20 h-20 rounded-full object-cover border-2 border-emerald-500 shadow-sm"
+                    />
+                  ) : (
+                    <div className="w-20 h-20 rounded-full bg-slate-100 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-400 group-hover:border-emerald-500 group-hover:text-emerald-600 transition">
+                      <Camera className="w-6 h-6" />
+                      <span className="text-[10px] font-semibold mt-0.5">Subir foto</span>
+                    </div>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSeleccionarFotoRegistro}
+                    className="hidden"
+                  />
+                </label>
+                <span className="text-[11px] text-slate-400">Foto de perfil (opcional)</span>
+              </div>
+            )}
+
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Usuario (o email) *
@@ -1025,12 +1220,36 @@ export default function App() {
       <header className="bg-emerald-700 text-white shadow-md sticky top-0 z-20">
         <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="bg-white/20 p-2 rounded-xl">
-              <Trophy className="w-5 h-5 text-amber-300" />
-            </div>
+            {/* LOGO DEL GRUPO (CLICKABLE SI ES MASTER) */}
+            <button
+              type="button"
+              onClick={esMaster ? abrirModalLogo : undefined}
+              className={`relative shrink-0 rounded-xl overflow-hidden ${
+                esMaster ? 'cursor-pointer group' : 'cursor-default'
+              }`}
+              title={esMaster ? 'Cambiar logo y nombre del grupo' : configGrupo.nombreGrupo}
+            >
+              {configGrupo.logoUrl ? (
+                <img
+                  src={configGrupo.logoUrl}
+                  alt={configGrupo.nombreGrupo}
+                  className="w-11 h-11 object-cover rounded-xl border border-white/30 bg-white"
+                />
+              ) : (
+                <div className="bg-white/20 p-2.5 rounded-xl">
+                  <Trophy className="w-6 h-6 text-amber-300" />
+                </div>
+              )}
+              {esMaster && (
+                <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                  <Camera className="w-4 h-4 text-white" />
+                </span>
+              )}
+            </button>
+
             <div>
               <h1 className="font-bold text-base sm:text-lg leading-tight tracking-tight">
-                Fútbol {jugadoresPorEquipo} Semanal
+                {configGrupo.nombreGrupo}
               </h1>
               <div className="flex items-center gap-1.5 text-emerald-100 text-xs">
                 <span>Hola, {miPerfil ? miPerfil.nombre : extraerUsuarioCorto(usuarioAuth.email)}</span>
@@ -1039,14 +1258,32 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {esMaster && (
+              <button
+                onClick={abrirModalLogo}
+                className="bg-amber-400 hover:bg-amber-300 text-slate-900 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition shadow-xs"
+                title="Subir o cambiar logo del grupo"
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Logo</span>
+              </button>
+            )}
             {miPerfil && (
               <button
                 onClick={() => abrirModalEditarFicha(miPerfil)}
-                className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition"
-                title="Editar mis datos"
+                className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition"
+                title="Editar mis datos y foto de perfil"
               >
-                <Edit3 className="w-3.5 h-3.5" />
+                {miPerfil.fotoUrl ? (
+                  <img
+                    src={miPerfil.fotoUrl}
+                    alt={miPerfil.nombre}
+                    className="w-4 h-4 rounded-full object-cover border border-white/40"
+                  />
+                ) : (
+                  <Edit3 className="w-3.5 h-3.5" />
+                )}
                 <span className="hidden sm:inline">Mi Ficha</span>
               </button>
             )}
@@ -1125,7 +1362,7 @@ export default function App() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
-        {/* ================= TAB 1: FECHA (CALENDARIO + PRÓXIMO + HISTORIAL) ================= */}
+        {/* ================= TAB 1: FECHA ================= */}
         {activeTab === 'fecha' && (
           <>
             {/* BARRA NAVEGADORA DE CALENDARIO / HISTORIAL */}
@@ -1182,7 +1419,7 @@ export default function App() {
               </button>
             </div>
 
-            {/* VISTA A: PRÓXIMO PARTIDO (CONVOCATORIA) */}
+            {/* VISTA A: PRÓXIMO PARTIDO */}
             {vistaFechaId === 'proximo' && (
               <>
                 <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
@@ -1250,7 +1487,6 @@ export default function App() {
                     <div className="space-y-3.5">
                       <h3 className="font-bold text-sm text-slate-800">Configurar reserva de cancha y modalidad</h3>
 
-                      {/* FILA 1: MODALIDAD + FECHA + HORA */}
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1290,7 +1526,6 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* FILA 2: NOMBRE DEL COMPLEJO + BUSCADOR MAPS */}
                       <div className="space-y-2.5 pt-1">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1308,7 +1543,6 @@ export default function App() {
                               type="button"
                               onClick={abrirBuscadorMaps}
                               className="px-3 py-2 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded-lg text-xs font-bold flex items-center gap-1.5 shrink-0 transition"
-                              title="Abrir Google Maps para buscar el complejo y copiar su link o dirección"
                             >
                               <MapPin className="w-3.5 h-3.5" />
                               Buscar en Maps
@@ -1325,7 +1559,7 @@ export default function App() {
                             type="text"
                             value={tempUbicacionMaps}
                             onChange={(e) => setTempUbicacionMaps(e.target.value)}
-                            placeholder="Ej: https://maps.app.goo.gl/... o Av. Juan B. Justo 9200, Liniers"
+                            placeholder="Ej: https://maps.app.goo.gl/... o Av. Juan B. Justo 9200"
                             className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
                           />
                         </div>
@@ -1442,7 +1676,7 @@ export default function App() {
                   )}
                 </div>
 
-                {/* LISTA DE TITULARES DINÁMICA */}
+                {/* LISTA DE TITULARES CON FOTO */}
                 <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
                   <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                     <h3 className="font-bold text-slate-800 text-sm">
@@ -1470,7 +1704,7 @@ export default function App() {
                             esMiFila ? 'bg-emerald-50/60' : 'hover:bg-slate-50/60'
                           }`}
                         >
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-2.5">
                             <span
                               className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 ${
                                 jugador ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-400'
@@ -1480,6 +1714,7 @@ export default function App() {
                             </span>
                             {jugador ? (
                               <div className="flex items-center gap-2 flex-wrap">
+                                <AvatarJugador jugador={jugador} size="sm" />
                                 <span className="font-medium text-slate-800 text-sm">
                                   {nombreCompleto(jugador)}{' '}
                                   {esMiFila && <span className="text-emerald-700 font-bold">(Vos)</span>}
@@ -1520,10 +1755,11 @@ export default function App() {
                         const puedeBajarlo = esMiFila || esAdminOMaster;
                         return (
                           <div key={jugador.id} className="px-4 py-2.5 flex items-center justify-between">
-                            <div className="flex items-center gap-3">
-                              <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-xs font-bold flex items-center justify-center">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-6 h-6 rounded-full bg-amber-100 text-amber-800 text-xs font-bold flex items-center justify-center shrink-0">
                                 S{idx + 1}
                               </span>
+                              <AvatarJugador jugador={jugador} size="sm" />
                               <span className="font-medium text-slate-800 text-sm">{nombreCompleto(jugador)}</span>
                               <BadgePosicion posicion={jugador.posicion} />
                             </div>
@@ -1575,7 +1811,7 @@ export default function App() {
               </>
             )}
 
-            {/* VISTA B: DETALLE DE PARTIDO ANTERIOR (HISTORIAL EN CALENDARIO) */}
+            {/* VISTA B: DETALLE DE PARTIDO ANTERIOR */}
             {vistaFechaId !== 'proximo' && partidoHistoricoSeleccionado && (
               <div className="space-y-4">
                 <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
@@ -1604,7 +1840,6 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* BANNER DE RESULTADO */}
                   <div
                     className={`rounded-xl p-3.5 text-center font-extrabold text-sm sm:text-base border ${
                       partidoHistoricoSeleccionado.resultado === 'A'
@@ -1620,7 +1855,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* FORMACIONES QUE JUGARON ESE DÍA */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div
                     className={`bg-white rounded-2xl shadow-sm border-2 overflow-hidden ${
@@ -1641,10 +1875,12 @@ export default function App() {
                       {(partidoHistoricoSeleccionado.equipoA || []).map((j, idx) => {
                         const nombre = typeof j === 'string' ? j : j.nombre;
                         const pos = typeof j === 'string' ? null : j.posicion;
+                        const jugActual = typeof j === 'object' && j.id ? getJugador(j.id) : null;
                         return (
                           <div key={idx} className="px-4 py-2.5 flex items-center justify-between text-sm">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-bold text-blue-600 w-4">{idx + 1}.</span>
+                              {jugActual && <AvatarJugador jugador={jugActual} size="sm" />}
                               <span className="font-medium text-slate-800">{nombre}</span>
                             </div>
                             {pos && <BadgePosicion posicion={pos} />}
@@ -1673,10 +1909,12 @@ export default function App() {
                       {(partidoHistoricoSeleccionado.equipoB || []).map((j, idx) => {
                         const nombre = typeof j === 'string' ? j : j.nombre;
                         const pos = typeof j === 'string' ? null : j.posicion;
+                        const jugActual = typeof j === 'object' && j.id ? getJugador(j.id) : null;
                         return (
                           <div key={idx} className="px-4 py-2.5 flex items-center justify-between text-sm">
                             <div className="flex items-center gap-2">
                               <span className="text-xs font-bold text-rose-600 w-4">{idx + 1}.</span>
+                              {jugActual && <AvatarJugador jugador={jugActual} size="sm" />}
                               <span className="font-medium text-slate-800">{nombre}</span>
                             </div>
                             {pos && <BadgePosicion posicion={pos} />}
@@ -1747,6 +1985,7 @@ export default function App() {
                         key={j.id}
                         className="flex items-center gap-1.5 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs"
                       >
+                        <AvatarJugador jugador={j} size="sm" />
                         <BadgePosicion posicion={j.posicion} />
                         <span className="font-medium">{nombreCompleto(j)}</span>
                         {esAdminOMaster && (
@@ -1796,6 +2035,7 @@ export default function App() {
                       <div key={j.id} className="px-3.5 py-2.5 flex items-center justify-between text-sm">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-bold text-blue-600 w-4">{idx + 1}.</span>
+                          <AvatarJugador jugador={j} size="sm" />
                           <span className="font-medium text-slate-800">{nombreCompleto(j)}</span>
                           <BadgePosicion posicion={j.posicion} />
                         </div>
@@ -1839,6 +2079,7 @@ export default function App() {
                       <div key={j.id} className="px-3.5 py-2.5 flex items-center justify-between text-sm">
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-bold text-rose-600 w-4">{idx + 1}.</span>
+                          <AvatarJugador jugador={j} size="sm" />
                           <span className="font-medium text-slate-800">{nombreCompleto(j)}</span>
                           <BadgePosicion posicion={j.posicion} />
                         </div>
@@ -1962,7 +2203,8 @@ export default function App() {
                       <tr key={j.id} className={index === 0 && j.puntos > 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
                         <td className="py-3 pl-4 pr-2 font-bold text-slate-500">{medalla || index + 1}</td>
                         <td className="py-3 px-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <AvatarJugador jugador={j} size="sm" />
                             <span className="font-semibold text-slate-800">{nombreCompleto(j)}</span>
                             <BadgePosicion posicion={j.posicion} />
                           </div>
@@ -1994,7 +2236,7 @@ export default function App() {
               <p className="text-xs text-slate-500">
                 {esMaster
                   ? 'Como Master podés asignar roles Admin o editar cualquier ficha.'
-                  : 'Cada jugador solo puede editar su propia ficha personal.'}
+                  : 'Cada jugador solo puede editar su propia ficha y foto de perfil.'}
               </p>
             </div>
 
@@ -2013,24 +2255,27 @@ export default function App() {
                         esMio ? 'bg-emerald-50/50' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-slate-800 text-sm">
-                            {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
-                          </span>
-                          <BadgePosicion posicion={j.posicion} />
-                          <BadgeRol rol={j.rol} />
-                        </div>
-                        <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap">
-                          <span>@{j.usuario || extraerUsuarioCorto(j.email)}</span>
-                          <span>·</span>
-                          <span>{j.posicion}</span>
-                          {edad !== null && (
-                            <>
-                              <span>·</span>
-                              <span>{edad} años</span>
-                            </>
-                          )}
+                      <div className="flex items-center gap-3">
+                        <AvatarJugador jugador={j} size="md" />
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-slate-800 text-sm">
+                              {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
+                            </span>
+                            <BadgePosicion posicion={j.posicion} />
+                            <BadgeRol rol={j.rol} />
+                          </div>
+                          <div className="text-xs text-slate-500 flex items-center gap-2 flex-wrap">
+                            <span>@{j.usuario || extraerUsuarioCorto(j.email)}</span>
+                            <span>·</span>
+                            <span>{j.posicion}</span>
+                            {edad !== null && (
+                              <>
+                                <span>·</span>
+                                <span>{edad} años</span>
+                              </>
+                            )}
+                          </div>
                         </div>
                       </div>
 
@@ -2051,7 +2296,7 @@ export default function App() {
                           <button
                             onClick={() => abrirModalEditarFicha(j)}
                             className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
-                            title="Editar ficha"
+                            title="Editar ficha y foto"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
@@ -2065,12 +2310,12 @@ export default function App() {
         )}
       </main>
 
-      {/* MODAL EDITAR FICHA PERSONAL */}
+      {/* MODAL EDITAR FICHA PERSONAL + FOTO DE PERFIL */}
       {modalEditarAbierto && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-slate-900">Editar Datos Personales</h3>
+              <h3 className="font-bold text-slate-900">Editar Ficha y Foto de Perfil</h3>
               <button
                 onClick={() => setModalEditarAbierto(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
@@ -2080,6 +2325,43 @@ export default function App() {
             </div>
 
             <form onSubmit={guardarFicha} className="space-y-3.5">
+              {/* SELECTOR DE FOTO DE PERFIL */}
+              <div className="flex flex-col items-center gap-2">
+                <label className="relative cursor-pointer group">
+                  {formFotoUrl ? (
+                    <img
+                      src={formFotoUrl}
+                      alt="Foto perfil"
+                      className="w-24 h-24 rounded-full object-cover border-2 border-emerald-500 shadow-sm"
+                    />
+                  ) : (
+                    <div className="w-24 h-24 rounded-full bg-emerald-50 border-2 border-dashed border-emerald-300 flex flex-col items-center justify-center text-emerald-700">
+                      <Camera className="w-7 h-7" />
+                      <span className="text-[10px] font-bold mt-1">Subir Foto</span>
+                    </div>
+                  )}
+                  <span className="absolute bottom-0 right-0 bg-emerald-600 text-white p-1.5 rounded-full shadow">
+                    <Camera className="w-3.5 h-3.5" />
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSeleccionarFotoFicha}
+                    className="hidden"
+                  />
+                </label>
+
+                {formFotoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setFormFotoUrl('')}
+                    className="text-[11px] text-rose-600 hover:underline font-medium"
+                  >
+                    Quitar foto
+                  </button>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Nombre *</label>
@@ -2153,6 +2435,95 @@ export default function App() {
                   className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
                 >
                   {guardandoFicha ? 'Guardando...' : 'Guardar Cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL LOGO Y NOMBRE DEL GRUPO (SOLO MASTER) */}
+      {modalLogoAbierto && esMaster && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                <Crown className="w-4 h-4 text-amber-500" />
+                Identidad del Grupo (Master)
+              </h3>
+              <button
+                onClick={() => setModalLogoAbierto(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={guardarLogoGrupo} className="space-y-4">
+              <div className="flex flex-col items-center gap-2">
+                <label className="relative cursor-pointer group">
+                  {tempLogoUrl ? (
+                    <img
+                      src={tempLogoUrl}
+                      alt="Logo grupo"
+                      className="w-28 h-28 rounded-2xl object-cover border-2 border-emerald-500 shadow-md"
+                    />
+                  ) : (
+                    <div className="w-28 h-28 rounded-2xl bg-slate-100 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center text-slate-500">
+                      <ImageIcon className="w-8 h-8" />
+                      <span className="text-xs font-bold mt-1">Subir Logo</span>
+                    </div>
+                  )}
+                  <span className="absolute -bottom-2 -right-2 bg-emerald-600 text-white p-2 rounded-full shadow">
+                    <Camera className="w-4 h-4" />
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleSeleccionarLogoGrupo}
+                    className="hidden"
+                  />
+                </label>
+
+                {tempLogoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setTempLogoUrl('')}
+                    className="text-xs text-rose-600 hover:underline font-medium pt-1"
+                  >
+                    Quitar logo
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nombre del Grupo / Torneo
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={tempNombreGrupo}
+                  onChange={(e) => setTempNombreGrupo(e.target.value)}
+                  placeholder="Ej: Fútbol Messi Siempre Messi"
+                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setModalLogoAbierto(false)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={guardandoLogo}
+                  className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold"
+                >
+                  {guardandoLogo ? 'Guardando...' : 'Guardar Logo'}
                 </button>
               </div>
             </form>
