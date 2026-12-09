@@ -195,7 +195,7 @@ export default function App() {
   const [historial, setHistorial] = useState([]);
   const [temporadasArchivadas, setTemporadasArchivadas] = useState([]);
 
-  // ID del partido activo seleccionado en Fecha / Equipos
+  // ID del partido activo seleccionado en Partido / Equipos
   const [partidoActivoId, setPartidoActivoId] = useState('');
 
   // Selectores de Temporada en Tabla e Historial
@@ -216,7 +216,7 @@ export default function App() {
   const [guiaAutoEvaluadaUid, setGuiaAutoEvaluadaUid] = useState('');
 
   // Login / Registro / Recuperación
-  const [vistaAuth, setVistaAuth] = useState('login'); // 'login' | 'registro' | 'recuperar'
+  const [vistaAuth, setVistaAuth] = useState('login');
   const [authUsuario, setAuthUsuario] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [regNombre, setRegNombre] = useState('');
@@ -379,7 +379,7 @@ export default function App() {
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
   const temporadaActualNum = Number(configGrupo.temporadaActual) || 1;
 
-  // --- PASOS DE LA GUÍA INTERACTIVA SEGÚN EL ROL ---
+  // --- PASOS DE LA GUÍA INTERACTIVA SEGÚN EL ROL (SINCRONIZADA CON LA PESTAÑA "PARTIDO") ---
   const pasosDeLaGuia = useMemo(() => {
     const pasosBase = [
       {
@@ -389,7 +389,7 @@ export default function App() {
         descripcion:
           'Esta guía rápida te muestra dónde encontrar cada dato de los partidos semanales. Solo aparece la primera vez y podés volver a abrirla cuando quieras tocando el botón "?" arriba.',
         puntos: [
-          'Fecha: convocatorias abiertas para anotarte o bajarte.',
+          'Partido: convocatorias abiertas para anotarte o bajarte.',
           'Equipos: formaciones armadas antes de jugar.',
           'Tabla: ranking de puntos por temporada y archivo de temporadas cerradas.',
           'Historial y Plantel: partidos pasados por temporada y fichas del grupo.',
@@ -397,10 +397,10 @@ export default function App() {
       },
       {
         tab: 'fecha',
-        badge: 'Paso 2 · Convocatoria (Solapa Fecha)',
+        badge: 'Paso 2 · Convocatoria (Solapa Partido)',
         titulo: 'Cómo anotarte y ver los datos de la cancha',
         descripcion:
-          'En la solapa Fecha ves el día, horario, complejo y el enlace directo a Google Maps para llegar.',
+          'En la solapa Partido ves el día, horario, complejo y el enlace directo a Google Maps para llegar.',
         puntos: [
           'Si se cargó el valor total de la cancha, vas a ver el monto exacto dividido por jugador.',
           'Tocá el botón verde "Anotarme" para entrar entre los titulares (si se llena el cupo, pasás automático a Suplentes).',
@@ -446,7 +446,7 @@ export default function App() {
         descripcion:
           'En Plantel están todos los jugadores activos. Cada uno puede editar únicamente su propia ficha.',
         puntos: [
-          'Desde "Mi Ficha" (arriba) o el lápiz junto a tu nombre podés cambiar tu foto de perfil, posición preferida y teléfono.',
+          'Desde tu avatar arriba a la derecha o el lápiz junto a tu nombre podés cambiar tu foto de perfil, posición preferida y teléfono.',
           'Si cargás tu teléfono (opcional), tus compañeros tienen un botón directo para invitarte por WhatsApp.',
         ],
       },
@@ -460,7 +460,7 @@ export default function App() {
           esAdminStep: true,
           titulo: 'Cómo crear y configurar un partido (Admin / Master)',
           descripcion:
-            'Tenés permisos de organización para abrir convocatorias nuevas o editar las existentes desde la solapa Fecha.',
+            'Tenés permisos de organización para abrir convocatorias nuevas o editar las existentes desde la solapa Partido.',
           puntos: [
             'Tocá "+ Nuevo Partido" (o "Abrir Nueva Convocatoria" si no hay ninguno activo) para crear un partido nuevo o uno en paralelo (ej. Jueves y Sábado).',
             'Completá: Tipo de cancha (Fútbol 5, 6, 7, 8 u 11), Día exacto, Hora, Valor total de la cancha ($), Nombre del predio y link de Google Maps.',
@@ -492,8 +492,8 @@ export default function App() {
         descripcion:
           'Como creador del grupo tenés controles adicionales sobre usuarios, temporadas y estética:',
         puntos: [
-          'Gestión de usuarios en Plantel: podés asignar el rol "Admin", activar/desactivar cuentas de prueba o repetidas, y generar un blanqueo de contraseña temporal.',
-          'Identidad del grupo: tocá el botón amarillo "Logo" arriba para cambiar el escudo o el nombre del torneo.',
+          'Gestión de usuarios en Plantel: junto a cada jugador tenés el selector de rol (Jugador / Admin) y los íconos de blanquear clave (🔑), desactivar/activar cuenta y editar ficha (✎).',
+          'Identidad del grupo: tocá el botón amarillo con ícono de imagen arriba para cambiar el escudo o el nombre del torneo.',
           'Cerrar Temporada: en Tabla tenés el botón "Cerrar Temporada" que guarda la tabla final histórica y arranca la siguiente temporada en 0 puntos.',
         ],
       });
@@ -748,7 +748,6 @@ export default function App() {
 
         mostrarNotif(`¡Bienvenido ${regNombre.trim()}! Cuenta creada como ${rolAsignado.toUpperCase()}`);
       } else {
-        // LOGIN NORMAL O CON CLAVE TEMPORAL DE BLANQUEO
         const cred = await signInWithEmailAndPassword(auth, emailFinal, authPassword);
         const docRef = doc(db, 'jugadores', cred.user.uid);
         const snap = await getDoc(docRef);
@@ -848,7 +847,7 @@ export default function App() {
     setVistaAuth('login');
   };
 
-  // --- HELPERS DE LISTAS (SOLO JUGADORES ACTIVOS EN CONVOCATORIAS Y TABLA ACTUAL) ---
+  // --- HELPERS DE LISTAS ---
   const getJugador = (id) => jugadores.find((j) => j.id === id);
 
   const jugadoresActivos = useMemo(
@@ -964,7 +963,7 @@ export default function App() {
     return tablaFiltrada.slice(inicio, inicio + ITEMS_POR_PAGINA_TABLA);
   }, [tablaFiltrada, paginaTabla]);
 
-  // --- PLANTEL FILTRADO (CON FILTRO DE ACTIVOS / DESACTIVADOS PARA MASTER) ---
+  // --- PLANTEL FILTRADO ---
   const plantelFiltrado = useMemo(() => {
     const q = busquedaPlantel.trim().toLowerCase();
     let base = [...jugadores];
@@ -1111,17 +1110,15 @@ export default function App() {
 
     setGuardandoBlanqueo(true);
     try {
-      // 1. Si el jugador tiene un email real, también le enviamos el correo oficial de Firebase Auth
       const emailJugador = modalBlanqueoJugador.email || normalizarEmail(modalBlanqueoJugador.usuario);
       if (esEmailReal(emailJugador)) {
         try {
           await sendPasswordResetEmail(auth, emailJugador);
         } catch {
-          // Si falla el envío de mail igual dejamos registrado el blanqueo en su ficha
+          // Continúa con el marcado en ficha
         }
       }
 
-      // 2. Marcamos blanqueoPendiente en Firestore para obligarlo a renovar su clave en el próximo ingreso
       await updateDoc(doc(db, 'jugadores', modalBlanqueoJugador.id), {
         blanqueoPendiente: true,
         claveTemporalAsignada: claveTemporalMaster.trim(),
@@ -1861,7 +1858,7 @@ export default function App() {
                       required
                       value={regNombre}
                       onChange={(e) => setRegNombre(e.target.value)}
-                      placeholder="Ej: Julián"
+                      placeholder="Ej: Julian"
                       className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -1872,7 +1869,7 @@ export default function App() {
                       required
                       value={regApellido}
                       onChange={(e) => setRegApellido(e.target.value)}
-                      placeholder="Ej: Cachau"
+                      placeholder="Ej: Alvarez"
                       className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                     />
                   </div>
@@ -2115,25 +2112,25 @@ export default function App() {
             </div>
           </div>
 
-          {/* BOTONES DE LA DERECHA DE LA CABECERA CON ÍCONOS AGRANDADOS */}
+          {/* BOTONES DE LA DERECHA DE LA CABECERA (AVATAR LLENANDO TODO SU RECUADRO) */}
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={abrirGuiaManualmente}
-              className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 p-2.5 sm:px-3 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs"
+              className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 w-10 h-10 sm:w-auto sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-xs"
               title="Ver guía de uso de la app"
             >
-              <HelpCircle className="w-5 h-5 text-amber-300" />
+              <HelpCircle className="w-5 h-5 text-amber-300 shrink-0" />
               <span className="hidden sm:inline">Guía</span>
             </button>
 
             {esMaster && (
               <button
                 onClick={abrirModalLogo}
-                className="bg-amber-400 hover:bg-amber-300 text-slate-900 p-2.5 sm:px-3 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs"
+                className="bg-amber-400 hover:bg-amber-300 text-slate-900 w-10 h-10 sm:w-auto sm:px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition shadow-xs"
                 title="Subir o cambiar logo del grupo"
               >
-                <ImageIcon className="w-5 h-5" />
+                <ImageIcon className="w-5 h-5 shrink-0" />
                 <span className="hidden sm:inline">Logo</span>
               </button>
             )}
@@ -2141,17 +2138,19 @@ export default function App() {
             {miPerfil && (
               <button
                 onClick={() => abrirModalEditarFicha(miPerfil)}
-                className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 p-2 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-xs"
+                className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 h-10 w-10 sm:w-auto sm:pr-3 rounded-xl text-xs font-semibold flex items-center justify-center sm:gap-2 overflow-hidden border border-white/25 transition shadow-xs"
                 title="Editar mis datos y foto de perfil"
               >
                 {miPerfil.fotoUrl ? (
                   <img
                     src={miPerfil.fotoUrl}
                     alt={miPerfil.nombre}
-                    className="w-6 h-6 rounded-full object-cover border border-white/50"
+                    className="w-10 h-10 object-cover shrink-0"
                   />
                 ) : (
-                  <Edit3 className="w-5 h-5" />
+                  <div className="w-10 h-10 bg-emerald-600 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
+                    {obtenerIniciales(miPerfil)}
+                  </div>
                 )}
                 <span className="hidden sm:inline">Mi Ficha</span>
               </button>
@@ -2159,16 +2158,16 @@ export default function App() {
 
             <button
               onClick={cerrarSesion}
-              className="bg-emerald-900/90 hover:bg-rose-600 text-white p-2.5 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-xs"
+              className="bg-emerald-900/90 hover:bg-rose-600 text-white w-10 h-10 sm:w-auto sm:px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition shadow-xs"
               title="Cerrar sesión"
             >
-              <LogOut className="w-5 h-5" />
+              <LogOut className="w-5 h-5 shrink-0" />
               <span className="hidden sm:inline">Salir</span>
             </button>
           </div>
         </div>
 
-        {/* 5 TABS */}
+        {/* 5 TABS (PRIMERA SOLAPA: "Partido" SIN CONTADOR) */}
         <div className="max-w-3xl mx-auto px-1 grid grid-cols-5 border-t border-emerald-600/60">
           <button
             onClick={() => setActiveTab('fecha')}
@@ -2179,9 +2178,7 @@ export default function App() {
             }`}
           >
             <Calendar className="w-4 h-4 shrink-0" />
-            <span>
-              {partido ? `Fecha (${titulares.length}/${cupoTitulares})` : 'Fecha (0)'}
-            </span>
+            <span>Partido</span>
           </button>
 
           <button
@@ -2244,7 +2241,7 @@ export default function App() {
 
       {/* CONTENIDO PRINCIPAL */}
       <main className="max-w-3xl mx-auto px-4 pt-5 space-y-5">
-        {/* ================= TAB 1: FECHA ================= */}
+        {/* ================= TAB 1: PARTIDO ================= */}
         {activeTab === 'fecha' && (
           <>
             {cargandoPartidos ? (
@@ -2811,7 +2808,7 @@ export default function App() {
                 <Shield className="w-10 h-10 text-slate-300 mx-auto" />
                 <h2 className="font-bold text-slate-800 text-base">No hay ningún partido activo</h2>
                 <p className="text-xs text-slate-500">
-                  Abrí una convocatoria desde la solapa <strong>Fecha</strong> para poder armar los equipos.
+                  Abrí una convocatoria desde la solapa <strong>Partido</strong> para poder armar los equipos.
                 </p>
               </div>
             ) : (
@@ -3495,7 +3492,7 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= TAB 5: PLANTEL, ROLES Y GESTIÓN MASTER ================= */}
+        {/* ================= TAB 5: PLANTEL (ACCIONES COMPACTAS POR ÍCONOS) ================= */}
         {activeTab === 'plantel' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
@@ -3506,12 +3503,11 @@ export default function App() {
                   </h2>
                   <p className="text-xs text-slate-500">
                     {esMaster
-                      ? 'Como Master podés asignar roles, activar/desactivar usuarios y blanquear claves.'
+                      ? 'Asigná roles, blanqueá claves (🔑), desactivá usuarios o editá fichas (✎).'
                       : 'Buscá compañeros del grupo para invitarlos a jugar o editá tu propia ficha.'}
                   </p>
                 </div>
 
-                {/* FILTRO ACTIVOS / DESACTIVADOS SOLO PARA MASTER */}
                 {esMaster && (
                   <select
                     value={filtroEstadoPlantel}
@@ -3555,7 +3551,7 @@ export default function App() {
                   return (
                     <div
                       key={j.id}
-                      className={`px-4 py-3.5 space-y-2.5 ${
+                      className={`px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2 ${
                         estaDesactivado
                           ? 'bg-rose-50/40 opacity-80'
                           : esMio
@@ -3563,126 +3559,121 @@ export default function App() {
                           : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div className="flex items-start sm:items-center justify-between gap-2.5">
-                        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
-                          <AvatarJugador jugador={j} size="md" />
-                          <div className="space-y-1 min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-bold text-slate-800 text-sm truncate max-w-full">
-                                {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
+                      {/* DATOS DEL JUGADOR */}
+                      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                        <AvatarJugador jugador={j} size="md" />
+                        <div className="space-y-0.5 min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-slate-800 text-sm truncate max-w-full">
+                              {nombreCompleto(j)} {esMio && <span className="text-emerald-700">(Vos)</span>}
+                            </span>
+                            <BadgePosicion posicion={j.posicion} />
+                            <BadgeRol rol={j.rol} />
+                            {estaDesactivado && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
+                                INACTIVO
                               </span>
-                              <BadgePosicion posicion={j.posicion} />
-                              <BadgeRol rol={j.rol} />
-                              {estaDesactivado && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-200">
-                                  DESACTIVADO
-                                </span>
-                              )}
-                              {j.blanqueoPendiente && esMaster && (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                                  CLAVE TEMPORAL: {j.claveTemporalAsignada}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap min-w-0">
-                              <span
-                                className="truncate max-w-[165px] sm:max-w-[260px]"
-                                title={`@${j.usuario || extraerUsuarioCorto(j.email)}`}
-                              >
-                                @{j.usuario || extraerUsuarioCorto(j.email)}
+                            )}
+                            {j.blanqueoPendiente && esMaster && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                                TEMP: {j.claveTemporalAsignada}
                               </span>
-                              <span>·</span>
-                              <span>{j.posicion || 'Sin definir'}</span>
-                              {edad !== null && (
-                                <>
-                                  <span>·</span>
-                                  <span>{edad} años</span>
-                                </>
-                              )}
-                            </div>
-
-                            {j.telefono && (
-                              <div className="pt-0.5 flex items-center gap-2 flex-wrap">
-                                <span className="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
-                                  <Phone className="w-3 h-3 text-slate-400" />
-                                  {j.telefono}
-                                </span>
-                                {waNumero && !esMio && !estaDesactivado && (
-                                  <a
-                                    href={`https://wa.me/${waNumero}?text=${encodeURIComponent(
-                                      `Hola ${j.nombre}, ¿te sumás al partido de fútbol?`
-                                    )}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md transition"
-                                  >
-                                    <MessageCircle className="w-3 h-3" />
-                                    Invitar por WA
-                                  </a>
-                                )}
-                              </div>
                             )}
                           </div>
+
+                          <div className="text-xs text-slate-500 flex items-center gap-1.5 flex-wrap min-w-0">
+                            <span
+                              className="truncate max-w-[130px] sm:max-w-[240px]"
+                              title={`@${j.usuario || extraerUsuarioCorto(j.email)}`}
+                            >
+                              @{j.usuario || extraerUsuarioCorto(j.email)}
+                            </span>
+                            <span>·</span>
+                            <span>{j.posicion || 'Sin definir'}</span>
+                            {edad !== null && (
+                              <>
+                                <span>·</span>
+                                <span>{edad}a</span>
+                              </>
+                            )}
+                          </div>
+
+                          {j.telefono && (
+                            <div className="pt-0.5 flex items-center gap-2 flex-wrap">
+                              <span className="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
+                                <Phone className="w-3 h-3 text-slate-400" />
+                                {j.telefono}
+                              </span>
+                              {waNumero && !esMio && !estaDesactivado && (
+                                <a
+                                  href={`https://wa.me/${waNumero}?text=${encodeURIComponent(
+                                    `Hola ${j.nombre}, ¿te sumás al partido de fútbol?`
+                                  )}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2 py-0.5 rounded-md transition"
+                                >
+                                  <MessageCircle className="w-3 h-3" />
+                                  Invitar
+                                </a>
+                              )}
+                            </div>
+                          )}
                         </div>
+                      </div>
+
+                      {/* ACCIONES COMPACTAS EN UNA SOLA FILA (SOLO ÍCONOS JUNTO AL LÁPIZ) */}
+                      <div className="flex items-center gap-1 shrink-0">
+                        {esMaster && j.rol !== 'master' && (
+                          <>
+                            <select
+                              value={j.rol || 'jugador'}
+                              onChange={(e) => cambiarRolUsuario(j, e.target.value)}
+                              className="border border-slate-300 rounded-lg px-1.5 py-1.5 text-[11px] font-bold bg-white text-slate-700 mr-0.5"
+                              title="Cambiar rol (Jugador / Admin)"
+                            >
+                              <option value="jugador">Jugador</option>
+                              <option value="admin">Admin</option>
+                            </select>
+
+                            <button
+                              type="button"
+                              onClick={() => abrirModalBlanqueo(j)}
+                              className="p-2 rounded-lg text-amber-700 hover:bg-amber-50 transition"
+                              title="Blanquear contraseña"
+                            >
+                              <KeyRound className="w-4 h-4" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => toggleEstadoUsuario(j)}
+                              className={`p-2 rounded-lg transition ${
+                                estaDesactivado
+                                  ? 'text-emerald-700 hover:bg-emerald-50'
+                                  : 'text-rose-600 hover:bg-rose-50'
+                              }`}
+                              title={estaDesactivado ? 'Reactivar usuario' : 'Desactivar usuario'}
+                            >
+                              {estaDesactivado ? (
+                                <UserCheck className="w-4 h-4" />
+                              ) : (
+                                <UserX className="w-4 h-4" />
+                              )}
+                            </button>
+                          </>
+                        )}
 
                         {editable && (
                           <button
                             onClick={() => abrirModalEditarFicha(j)}
-                            className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition shrink-0"
+                            className="p-2 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
                             title="Editar ficha, teléfono y foto"
                           >
                             <Edit3 className="w-4 h-4" />
                           </button>
                         )}
                       </div>
-
-                      {/* BARRA DE ADMINISTRACIÓN MASTER PARA CADA USUARIO */}
-                      {esMaster && j.rol !== 'master' && (
-                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2">
-                            <select
-                              value={j.rol || 'jugador'}
-                              onChange={(e) => cambiarRolUsuario(j, e.target.value)}
-                              className="border border-slate-300 rounded-lg px-2 py-1 text-xs font-semibold bg-white text-slate-700"
-                              title="Asignar rol"
-                            >
-                              <option value="jugador">Rol: Jugador</option>
-                              <option value="admin">Rol: Admin</option>
-                            </select>
-
-                            <button
-                              type="button"
-                              onClick={() => abrirModalBlanqueo(j)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold transition"
-                              title="Blanquear contraseña de este usuario"
-                            >
-                              <KeyRound className="w-3 h-3" />
-                              Blanquear clave
-                            </button>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => toggleEstadoUsuario(j)}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
-                              estaDesactivado
-                                ? 'border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
-                                : 'border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700'
-                            }`}
-                          >
-                            {estaDesactivado ? (
-                              <>
-                                <UserCheck className="w-3 h-3" /> Reactivar usuario
-                              </>
-                            ) : (
-                              <>
-                                <UserX className="w-3 h-3" /> Desactivar usuario
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      )}
                     </div>
                   );
                 })
