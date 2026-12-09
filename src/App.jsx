@@ -5,7 +5,7 @@ import {
   Award, Clock, MapPin, Edit3, Save, X, LogOut, Crown, ShieldCheck, KeyRound,
   ChevronLeft, ChevronRight, History, ExternalLink, Navigation, Camera, Image as ImageIcon,
   Plus, Trash2, DollarSign, ArrowUp, ArrowDown, ArrowLeftRight, Search, Phone, MessageCircle,
-  HelpCircle, Compass
+  HelpCircle, Compass, Archive
 } from 'lucide-react';
 import {
   collection, doc, onSnapshot, setDoc, addDoc, updateDoc, deleteDoc,
@@ -182,13 +182,19 @@ export default function App() {
   const [configGrupo, setConfigGrupo] = useState({
     nombreGrupo: 'Liga Chiquimafia',
     logoUrl: '/logo-chiquimafia.jpg',
+    temporadaActual: 1,
   });
   const [partidosActivos, setPartidosActivos] = useState([]);
   const [cargandoPartidos, setCargandoPartidos] = useState(true);
   const [historial, setHistorial] = useState([]);
+  const [temporadasArchivadas, setTemporadasArchivadas] = useState([]);
 
   // ID del partido activo seleccionado en Fecha / Equipos
   const [partidoActivoId, setPartidoActivoId] = useState('');
+
+  // Selectores de Temporada en Tabla e Historial
+  const [temporadaTablaSeleccionada, setTemporadaTablaSeleccionada] = useState('actual');
+  const [temporadaHistorialFiltro, setTemporadaHistorialFiltro] = useState('todas');
 
   // Paginación y búsqueda en Tabla, Historial y Plantel
   const [paginaTabla, setPaginaTabla] = useState(1);
@@ -254,7 +260,7 @@ export default function App() {
   // Feedback UI
   const [copiado, setCopiado] = useState(false);
   const [notificacion, setNotificacion] = useState('');
-  const [confirmarReset, setConfirmarReset] = useState(false);
+  const [confirmarCerrarTemporada, setConfirmarCerrarTemporada] = useState(false);
   const [confirmarEliminarPartido, setConfirmarEliminarPartido] = useState(false);
 
   const mostrarNotif = (msg) => {
@@ -281,6 +287,7 @@ export default function App() {
           setConfigGrupo({
             nombreGrupo: docSnap.data().nombreGrupo || 'Liga Chiquimafia',
             logoUrl: docSnap.data().logoUrl || '/logo-chiquimafia.jpg',
+            temporadaActual: Number(docSnap.data().temporadaActual) || 1,
           });
         }
       },
@@ -324,10 +331,17 @@ export default function App() {
       setHistorial(hist);
     });
 
+    const qTemporadas = query(collection(db, 'temporadas_archivadas'), orderBy('numero', 'desc'));
+    const unsubTemporadas = onSnapshot(qTemporadas, (snapshot) => {
+      const temps = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+      setTemporadasArchivadas(temps);
+    });
+
     return () => {
       unsubJugadores();
       unsubPartidosActivos();
       unsubHistorial();
+      unsubTemporadas();
     };
   }, [usuarioAuth]);
 
@@ -340,6 +354,7 @@ export default function App() {
   const miRol = miPerfil?.rol || 'jugador';
   const esMaster = miRol === 'master';
   const esAdminOMaster = miRol === 'master' || miRol === 'admin';
+  const temporadaActualNum = Number(configGrupo.temporadaActual) || 1;
 
   // --- PASOS DE LA GUÍA INTERACTIVA SEGÚN EL ROL ---
   const pasosDeLaGuia = useMemo(() => {
@@ -353,8 +368,8 @@ export default function App() {
         puntos: [
           'Fecha: convocatorias abiertas para anotarte o bajarte.',
           'Equipos: formaciones armadas antes de jugar.',
-          'Tabla: ranking anual de puntos y efectividad.',
-          'Historial y Plantel: partidos pasados y fichas del grupo.',
+          'Tabla: ranking de puntos por temporada y archivo de temporadas cerradas.',
+          'Historial y Plantel: partidos pasados por temporada y fichas del grupo.',
         ],
       },
       {
@@ -383,22 +398,22 @@ export default function App() {
       {
         tab: 'tabla',
         badge: 'Paso 4 · Estadísticas (Solapa Tabla)',
-        titulo: 'Tabla anual de posiciones',
+        titulo: 'Tabla de posiciones por Temporada',
         descripcion:
-          'Acá se acumulan los resultados de todo el año para definir al campeón de la temporada.',
+          'Acá se acumulan los resultados de la temporada en curso (actualmente Temporada ' + temporadaActualNum + ') y podés consultar cómo quedaron las temporadas anteriores.',
         puntos: [
           'Victoria: +3 puntos · Empate: +1 punto · Derrota: 0 puntos.',
-          'Podés ver Partidos Jugados (PJ), Ganados (PG), Empatados (PE), Perdidos (PP) y % de Efectividad.',
+          'Usá el selector de arriba en la Tabla para alternar entre la temporada en curso y las temporadas ya finalizadas.',
         ],
       },
       {
         tab: 'historial',
         badge: 'Paso 5 · Archivo (Solapa Historial)',
-        titulo: 'Resultados y formaciones de fechas anteriores',
+        titulo: 'Resultados y formaciones por Temporada',
         descripcion:
-          'Cada vez que finaliza un partido, queda guardado en esta pestaña con paginación para que nunca se haga eterna.',
+          'Cada partido finalizado queda guardado en esta pestaña con filtro por temporada y paginación.',
         puntos: [
-          'Tocá "Ver equipos" en cualquier fecha pasada para revisar quiénes jugaron en cada lado y quién ganó.',
+          'Podés filtrar por Temporada 1, Temporada 2 o ver todos los partidos juntos, y tocar "Ver equipos" para revisar cada formación.',
         ],
       },
       {
@@ -424,9 +439,9 @@ export default function App() {
           descripcion:
             'Tenés permisos de organización para abrir convocatorias nuevas o editar las existentes desde la solapa Fecha.',
           puntos: [
-            'Tocá "+ Nuevo Partido" (o "Abrir Nueva Convocatoria" si no hay ninguno activo) para crear un partido nuevo o uno en paralelo (ej. Jueves y Sábado).',
-            'Completá: Tipo de cancha (Fútbol 5, 6, 7, 8 u 11 para definir el cupo automático), Día exacto, Hora, Valor total de la cancha ($), Nombre del predio y el link de Google Maps.',
-            'Con el ícono del lápiz (✎) editás esos datos en cualquier momento, con el tacho (🗑) cancelás la convocatoria, y desde el panel violeta podés sumar o bajar a cualquier jugador manualmente.',
+            'Tocá "+ Nuevo Partido" (o "Abrir Nueva Convocatoria") para crear un partido nuevo o uno en paralelo (ej. Jueves y Sábado).',
+            'Completá: Tipo de cancha (Fútbol 5, 6, 7, 8 u 11), Día exacto, Hora, Valor total de la cancha ($), Nombre del predio y link de Google Maps.',
+            'Con el lápiz (✎) editás esos datos, con el tacho (🗑) cancelás la convocatoria, y desde el panel violeta podés sumar o bajar jugadores manualmente.',
           ],
         },
         {
@@ -438,8 +453,8 @@ export default function App() {
             'En la solapa Equipos tenés el panel de control completo para organizar el partido y cerrar la fecha.',
           puntos: [
             'Usá "Armado Parejo (Posición + Puntos)" para equilibrar arqueros y punteros, o "Mezclar al Azar" para sortear.',
-            'Podés mover jugadores entre Equipo A y B con los botones ⇄ A / ⇄ B, o subir/bajar puestos con ↑ / ↓.',
-            'Al terminar el partido, bajá hasta el recuadro negro "Cargar Resultado y Sumar Puntos" y tocá Ganó Equipo A, Empate o Ganó Equipo B: eso actualiza la Tabla y guarda el partido en el Historial.',
+            'Podés mover jugadores entre Equipo A y B con ⇄ A / ⇄ B, o subir/bajar puestos con ↑ / ↓.',
+            'Al terminar el partido, tocá Ganó Equipo A, Empate o Ganó Equipo B: suma los puntos a la tabla y archiva el partido en la temporada actual.',
           ],
         }
       );
@@ -454,17 +469,16 @@ export default function App() {
         descripcion:
           'Como creador del grupo tenés tres controles adicionales sobre toda la aplicación:',
         puntos: [
-          'Asignar Admins: en la solapa Plantel tenés un desplegable junto a cada jugador para darle o quitarle el rol "Admin".',
+          'Asignar Admins: en Plantel tenés un desplegable junto a cada jugador para darle o quitarle el rol "Admin".',
           'Identidad del grupo: tocá el botón amarillo "Logo" arriba para cambiar el escudo o el nombre del torneo.',
-          'Cierre de temporada: en la solapa Tabla tenés el botón "Cerrar Año" para reiniciar todos los puntajes a 0 en enero.',
+          'Cerrar Temporada: en Tabla tenés el botón "Cerrar Temporada" que guarda la tabla final histórica y arranca la siguiente temporada en 0 puntos.',
         ],
       });
     }
 
     return pasosBase;
-  }, [configGrupo.nombreGrupo, esAdminOMaster, esMaster, miRol]);
+  }, [configGrupo.nombreGrupo, esAdminOMaster, esMaster, miRol, temporadaActualNum]);
 
-  // Disparar automáticamente la guía la primera vez que entra este usuario
   useEffect(() => {
     if (!usuarioAuth || !miPerfil) return;
     const storageKey = `guia_vista_v1_${usuarioAuth.uid}_${miRol}`;
@@ -578,7 +592,7 @@ export default function App() {
     }
   };
 
-  // --- CREAR / CANCELAR PARTIDO (ADMIN / MASTER) ---
+  // --- CREAR / CANCELAR PARTIDO ---
   const abrirModalNuevoPartido = () => {
     if (!esAdminOMaster) return;
     setNuevoFechaISO(partidosActivos.length === 0 ? obtenerProximoJuevesISO() : obtenerProximoSabadoISO());
@@ -767,8 +781,8 @@ export default function App() {
       .sort((a, b) => nombreCompleto(a).localeCompare(nombreCompleto(b)));
   }, [jugadores, partido]);
 
-  // --- TABLA ORDENADA + PAGINACIÓN ---
-  const tablaOrdenada = useMemo(() => {
+  // --- TABLA ACTUAL Y TABLAS ARCHIVADAS POR TEMPORADA ---
+  const tablaActualOrdenada = useMemo(() => {
     return [...jugadores].sort((a, b) => {
       if ((b.puntos || 0) !== (a.puntos || 0)) return (b.puntos || 0) - (a.puntos || 0);
       if ((b.pg || 0) !== (a.pg || 0)) return (b.pg || 0) - (a.pg || 0);
@@ -780,17 +794,51 @@ export default function App() {
 
   const rankingMap = useMemo(() => {
     const map = {};
-    tablaOrdenada.forEach((j, idx) => {
+    tablaActualOrdenada.forEach((j, idx) => {
       map[j.id] = idx + 1;
     });
     return map;
-  }, [tablaOrdenada]);
+  }, [tablaActualOrdenada]);
+
+  const temporadaArchivadaVista = useMemo(() => {
+    if (temporadaTablaSeleccionada === 'actual') return null;
+    const num = Number(temporadaTablaSeleccionada);
+    return temporadasArchivadas.find((t) => Number(t.numero) === num) || null;
+  }, [temporadaTablaSeleccionada, temporadasArchivadas]);
+
+  const filasTablaActiva = useMemo(() => {
+    if (temporadaTablaSeleccionada === 'actual') {
+      return tablaActualOrdenada.map((j, idx) => ({
+        id: j.id,
+        posicionGlobal: idx + 1,
+        nombre: nombreCompleto(j),
+        posicionCancha: j.posicion,
+        fotoUrl: j.fotoUrl || '',
+        puntos: j.puntos || 0,
+        pj: j.pj || 0,
+        pg: j.pg || 0,
+        pe: j.pe || 0,
+        pp: j.pp || 0,
+      }));
+    }
+    if (temporadaArchivadaVista) {
+      return (temporadaArchivadaVista.tabla || []).map((fila, idx) => {
+        const jugVivo = getJugador(fila.id);
+        return {
+          ...fila,
+          posicionGlobal: idx + 1,
+          fotoUrl: jugVivo?.fotoUrl || fila.fotoUrl || '',
+        };
+      });
+    }
+    return [];
+  }, [temporadaTablaSeleccionada, tablaActualOrdenada, temporadaArchivadaVista, jugadores]);
 
   const tablaFiltrada = useMemo(() => {
     const q = busquedaTabla.trim().toLowerCase();
-    if (!q) return tablaOrdenada;
-    return tablaOrdenada.filter((j) => nombreCompleto(j).toLowerCase().includes(q));
-  }, [tablaOrdenada, busquedaTabla]);
+    if (!q) return filasTablaActiva;
+    return filasTablaActiva.filter((f) => (f.nombre || '').toLowerCase().includes(q));
+  }, [filasTablaActiva, busquedaTabla]);
 
   const totalPaginasTabla = Math.max(1, Math.ceil(tablaFiltrada.length / ITEMS_POR_PAGINA_TABLA));
 
@@ -819,8 +867,17 @@ export default function App() {
     );
   }, [jugadores, busquedaPlantel]);
 
-  // --- HISTORIAL PAGINADO ---
-  const totalPaginasHistorial = Math.max(1, Math.ceil(historial.length / ITEMS_POR_PAGINA_HISTORIAL));
+  // --- HISTORIAL FILTRADO POR TEMPORADA + PAGINADO ---
+  const historialFiltradoPorTemporada = useMemo(() => {
+    if (temporadaHistorialFiltro === 'todas') return historial;
+    const numTemp = Number(temporadaHistorialFiltro);
+    return historial.filter((h) => (Number(h.temporada) || 1) === numTemp);
+  }, [historial, temporadaHistorialFiltro]);
+
+  const totalPaginasHistorial = Math.max(
+    1,
+    Math.ceil(historialFiltradoPorTemporada.length / ITEMS_POR_PAGINA_HISTORIAL)
+  );
 
   useEffect(() => {
     if (paginaHistorial > totalPaginasHistorial) {
@@ -830,8 +887,16 @@ export default function App() {
 
   const historialPaginado = useMemo(() => {
     const inicio = (paginaHistorial - 1) * ITEMS_POR_PAGINA_HISTORIAL;
-    return historial.slice(inicio, inicio + ITEMS_POR_PAGINA_HISTORIAL);
-  }, [historial, paginaHistorial]);
+    return historialFiltradoPorTemporada.slice(inicio, inicio + ITEMS_POR_PAGINA_HISTORIAL);
+  }, [historialFiltradoPorTemporada, paginaHistorial]);
+
+  // Lista ordenada de números de temporada existentes (ej. [1] o [2, 1])
+  const numerosDeTemporadasDisponibles = useMemo(() => {
+    const setNums = new Set([temporadaActualNum]);
+    temporadasArchivadas.forEach((t) => setNums.add(Number(t.numero)));
+    historial.forEach((h) => setNums.add(Number(h.temporada) || 1));
+    return Array.from(setNums).sort((a, b) => b - a);
+  }, [temporadaActualNum, temporadasArchivadas, historial]);
 
   // --- EDITAR FICHA ---
   const puedeEditarFicha = (jugadorId) => {
@@ -1024,7 +1089,7 @@ export default function App() {
       : partido.fecha;
     const urlMaps = construirUrlMaps(partido.cancha, partido.ubicacionMaps);
 
-    let texto = `⚽ *${(configGrupo.nombreGrupo || `FÚTBOL ${jugadoresPorEquipo}`).toUpperCase()} - ${tituloFecha.toUpperCase()}*\n`;
+    let texto = `⚽ *${(configGrupo.nombreGrupo || `FÚTBOL ${jugadoresPorEquipo}`).toUpperCase()} (TEMPORADA ${temporadaActualNum}) - ${tituloFecha.toUpperCase()}*\n`;
     texto += `📍 ${partido.cancha} (Cancha de ${jugadoresPorEquipo})\n`;
     if (valorTotalCancha > 0) {
       texto += `💰 Cancha: ${formatearMoneda(valorTotalCancha)} (*${formatearMoneda(valorPorJugador)} c/u*)\n`;
@@ -1214,7 +1279,7 @@ export default function App() {
     }
   };
 
-  // --- CERRAR FECHA Y SUMAR PUNTOS ---
+  // --- CERRAR FECHA Y SUMAR PUNTOS (ETIQUETADO CON TEMPORADA ACTUAL) ---
   const cerrarPartido = async (resultado) => {
     if (!esAdminOMaster || equipoA.length === 0 || equipoB.length === 0 || !partido) return;
 
@@ -1251,6 +1316,7 @@ export default function App() {
 
     const nuevoHistRef = doc(collection(db, 'historial_partidos'));
     batch.set(nuevoHistRef, {
+      temporada: temporadaActualNum,
       fechaISO: partido.fechaISO || '',
       hora: partido.hora || '22:00',
       fecha: fechaTexto,
@@ -1268,16 +1334,47 @@ export default function App() {
     batch.delete(doc(db, 'partidos_activos', partido.id));
 
     await batch.commit();
-    mostrarNotif('¡Partido cerrado! Guardado en el Historial y puntos sumados');
+    mostrarNotif(`¡Partido cerrado en Temporada ${temporadaActualNum}! Guardado en Historial`);
+    setTemporadaHistorialFiltro(String(temporadaActualNum));
     setPaginaHistorial(1);
     setHistorialExpandidoId(nuevoHistRef.id);
     setActiveTab('historial');
   };
 
-  // --- REINICIAR AÑO (MASTER) ---
-  const reiniciarTemporada = async () => {
+  // --- CERRAR TEMPORADA ACTUAL -> ARCHIVA TABLA E INICIA TEMPORADA SIGUIENTE ---
+  const cerrarYArchivarTemporada = async () => {
     if (!esMaster) return;
+
+    const snapshotTabla = tablaActualOrdenada.map((j, idx) => ({
+      id: j.id,
+      puesto: idx + 1,
+      nombre: nombreCompleto(j),
+      posicionCancha: j.posicion || 'Sin definir',
+      puntos: j.puntos || 0,
+      pj: j.pj || 0,
+      pg: j.pg || 0,
+      pe: j.pe || 0,
+      pp: j.pp || 0,
+    }));
+
+    const partidosDeEstaTemporada = historial.filter(
+      (h) => (Number(h.temporada) || 1) === temporadaActualNum
+    ).length;
+
     const batch = writeBatch(db);
+
+    // 1. Guardar instantánea de la tabla en temporadas_archivadas
+    const archivoRef = doc(db, 'temporadas_archivadas', `temporada_${temporadaActualNum}`);
+    batch.set(archivoRef, {
+      numero: temporadaActualNum,
+      nombre: `Temporada ${temporadaActualNum}`,
+      cerradaAt: Date.now(),
+      totalPartidos: partidosDeEstaTemporada,
+      campeon: snapshotTabla[0]?.puntos > 0 ? snapshotTabla[0].nombre : '',
+      tabla: snapshotTabla,
+    });
+
+    // 2. Reiniciar puntos de todos los jugadores a 0
     jugadores.forEach((j) => {
       batch.update(doc(db, 'jugadores', j.id), {
         pj: 0,
@@ -1287,9 +1384,31 @@ export default function App() {
         puntos: 0,
       });
     });
-    await batch.commit();
-    setConfirmarReset(false);
-    mostrarNotif('Temporada reiniciada a 0 puntos');
+
+    // 3. Avanzar temporadaActual a N + 1
+    const siguienteTemp = temporadaActualNum + 1;
+    batch.set(
+      doc(db, 'configuracion', 'general'),
+      {
+        nombreGrupo: configGrupo.nombreGrupo || 'Liga Chiquimafia',
+        logoUrl: configGrupo.logoUrl || '/logo-chiquimafia.jpg',
+        temporadaActual: siguienteTemp,
+      },
+      { merge: true }
+    );
+
+    try {
+      await batch.commit();
+      setConfirmarCerrarTemporada(false);
+      setTemporadaTablaSeleccionada('actual');
+      setPaginaTabla(1);
+      mostrarNotif(
+        `¡Temporada ${temporadaActualNum} archivada! Comenzó la Temporada ${siguienteTemp}`
+      );
+    } catch (err) {
+      console.error(err);
+      mostrarNotif('Error al cerrar la temporada. Revisá las reglas de Firestore.');
+    }
   };
 
   const statsEquipoA = useMemo(() => {
@@ -1490,7 +1609,7 @@ export default function App() {
                 required
                 value={authUsuario}
                 onChange={(e) => setAuthUsuario(e.target.value)}
-                placeholder="Ej: Pedrito (sin espacios)"
+                placeholder="Ej: julian (sin espacios)"
                 className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
               />
             </div>
@@ -1626,7 +1745,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-100 text-slate-800 pb-20 font-sans">
       {/* HEADER */}
       <header className="bg-emerald-700 text-white shadow-md sticky top-0 z-20">
-        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+        <div className="max-w-3xl mx-auto px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1640,16 +1759,16 @@ export default function App() {
                 <img
                   src={configGrupo.logoUrl}
                   alt={configGrupo.nombreGrupo}
-                  className="w-11 h-11 object-cover rounded-xl border border-white/30 bg-white"
+                  className="w-12 h-12 object-cover rounded-xl border border-white/30 bg-white"
                 />
               ) : (
                 <div className="bg-white/20 p-2.5 rounded-xl">
-                  <Trophy className="w-6 h-6 text-amber-300" />
+                  <Trophy className="w-7 h-7 text-amber-300" />
                 </div>
               )}
               {esMaster && (
                 <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
-                  <Camera className="w-4 h-4 text-white" />
+                  <Camera className="w-5 h-5 text-white" />
                 </span>
               )}
             </button>
@@ -1658,7 +1777,7 @@ export default function App() {
               <h1 className="font-bold text-base sm:text-lg leading-tight tracking-tight truncate">
                 {configGrupo.nombreGrupo}
               </h1>
-              <div className="flex items-center gap-1.5 text-emerald-100 text-xs">
+              <div className="flex items-center gap-1.5 text-emerald-100 text-xs mt-0.5">
                 <span className="truncate">
                   Hola, {miPerfil ? miPerfil.nombre : extraerUsuarioCorto(usuarioAuth.email)}
                 </span>
@@ -1667,52 +1786,54 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            {/* BOTÓN PARA ABRIR LA GUÍA INTERACTIVA EN CUALQUIER MOMENTO */}
+          {/* BOTONES DE LA DERECHA DE LA CABECERA CON ÍCONOS AGRANDADOS */}
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={abrirGuiaManualmente}
-              className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition"
+              className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 p-2.5 sm:px-3 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs"
               title="Ver guía de uso de la app"
             >
-              <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
+              <HelpCircle className="w-5 h-5 text-amber-300" />
               <span className="hidden sm:inline">Guía</span>
             </button>
 
             {esMaster && (
               <button
                 onClick={abrirModalLogo}
-                className="bg-amber-400 hover:bg-amber-300 text-slate-900 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition shadow-xs"
+                className="bg-amber-400 hover:bg-amber-300 text-slate-900 p-2.5 sm:px-3 sm:py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition shadow-xs"
                 title="Subir o cambiar logo del grupo"
               >
-                <ImageIcon className="w-3.5 h-3.5" />
+                <ImageIcon className="w-5 h-5" />
                 <span className="hidden sm:inline">Logo</span>
               </button>
             )}
+
             {miPerfil && (
               <button
                 onClick={() => abrirModalEditarFicha(miPerfil)}
-                className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition"
+                className="bg-emerald-800 hover:bg-emerald-900 text-emerald-100 p-2 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-xs"
                 title="Editar mis datos y foto de perfil"
               >
                 {miPerfil.fotoUrl ? (
                   <img
                     src={miPerfil.fotoUrl}
                     alt={miPerfil.nombre}
-                    className="w-4 h-4 rounded-full object-cover border border-white/40"
+                    className="w-6 h-6 rounded-full object-cover border border-white/50"
                   />
                 ) : (
-                  <Edit3 className="w-3.5 h-3.5" />
+                  <Edit3 className="w-5 h-5" />
                 )}
                 <span className="hidden sm:inline">Mi Ficha</span>
               </button>
             )}
+
             <button
               onClick={cerrarSesion}
-              className="bg-emerald-900/80 hover:bg-rose-600 text-white px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 transition"
+              className="bg-emerald-900/90 hover:bg-rose-600 text-white p-2.5 sm:px-3 sm:py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition shadow-xs"
               title="Cerrar sesión"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-5 h-5" />
               <span className="hidden sm:inline">Salir</span>
             </button>
           </div>
@@ -1809,7 +1930,7 @@ export default function App() {
                 <div className="space-y-1">
                   <h2 className="font-bold text-slate-800 text-lg">No hay partidos en curso</h2>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    Actualmente no hay ninguna convocatoria abierta. Cuando se confirme la próxima fecha aparecerá acá para anotarse.
+                    Actualmente no hay ninguna convocatoria abierta para la <strong>Temporada {temporadaActualNum}</strong>.
                   </p>
                 </div>
                 {esAdminOMaster && (
@@ -1825,7 +1946,6 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* BARRA DE PARTIDOS ACTIVOS + BOTÓN + NUEVO PARTIDO */}
                 <div className="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 space-y-2.5">
                   {partidosActivos.length > 1 && (
                     <div className="flex items-center justify-between gap-2">
@@ -1922,7 +2042,7 @@ export default function App() {
                       <div className="space-y-1.5 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-                            Convocatoria Abierta · Fútbol {jugadoresPorEquipo}
+                            Temporada {temporadaActualNum} · Fútbol {jugadoresPorEquipo}
                           </span>
                           <span className="inline-block px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
                             {jugadoresPorEquipo} vs {jugadoresPorEquipo}
@@ -2402,7 +2522,7 @@ export default function App() {
                         <BadgeRol rol={miRol} />
                       </div>
                       <span className="text-xs text-slate-500">
-                        Fútbol {jugadoresPorEquipo} ({titulares.length}/{cupoTitulares})
+                        Temporada {temporadaActualNum} · Fútbol {jugadoresPorEquipo} ({titulares.length}/{cupoTitulares})
                       </span>
                     </div>
                     <p className="text-xs text-slate-500">
@@ -2639,10 +2759,12 @@ export default function App() {
                   <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-md space-y-3">
                     <div className="flex items-center gap-2">
                       <Award className="w-5 h-5 text-amber-400" />
-                      <h3 className="font-bold text-base">Cargar Resultado y Sumar Puntos</h3>
+                      <h3 className="font-bold text-base">
+                        Cargar Resultado · Temporada {temporadaActualNum}
+                      </h3>
                     </div>
                     <p className="text-slate-300 text-xs">
-                      Marcá quién ganó o si empataron en <strong>{tituloPartidoActual}</strong>. Suma +3 pts al ganador, +1 pt por empate y guarda la formación en el historial.
+                      Marcá quién ganó o si empataron en <strong>{tituloPartidoActual}</strong>. Suma +3 pts al ganador, +1 pt por empate y guarda la formación en el historial de la <strong>Temporada {temporadaActualNum}</strong>.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                       <button
@@ -2671,27 +2793,68 @@ export default function App() {
           </>
         )}
 
-        {/* ================= TAB 3: TABLA ANUAL (PAGINADA + BUSCADOR) ================= */}
+        {/* ================= TAB 3: TABLA POR TEMPORADA (ACTUAL + ARCHIVADAS) ================= */}
         {activeTab === 'tabla' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
             <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <h2 className="font-bold text-slate-800 text-base">Tabla Anual de Posiciones</h2>
+                  <h2 className="font-bold text-slate-800 text-base flex items-center gap-2">
+                    <span>
+                      {temporadaTablaSeleccionada === 'actual'
+                        ? `Tabla · Temporada ${temporadaActualNum} (En curso)`
+                        : `Tabla Final · Temporada ${temporadaTablaSeleccionada}`}
+                    </span>
+                  </h2>
                   <p className="text-xs text-slate-500">Victoria: 3 pts · Empate: 1 pt · Derrota: 0 pts</p>
                 </div>
-                {esMaster && (
-                  <button
-                    onClick={() => setConfirmarReset(true)}
-                    className="flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-lg transition shrink-0"
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  {/* SELECTOR DE TEMPORADA (EN CURSO O ANTERIORES) */}
+                  <select
+                    value={temporadaTablaSeleccionada}
+                    onChange={(e) => {
+                      setTemporadaTablaSeleccionada(e.target.value);
+                      setPaginaTabla(1);
+                      setConfirmarCerrarTemporada(false);
+                    }}
+                    className="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Cerrar Año
-                  </button>
-                )}
+                    <option value="actual">🏆 Temporada {temporadaActualNum} (En curso)</option>
+                    {temporadasArchivadas.map((t) => (
+                      <option key={t.id} value={String(t.numero)}>
+                        📁 Temporada {t.numero} (Finalizada{t.campeon ? ` · 🥇 ${t.campeon}` : ''})
+                      </option>
+                    ))}
+                  </select>
+
+                  {esMaster && temporadaTablaSeleccionada === 'actual' && (
+                    <button
+                      onClick={() => setConfirmarCerrarTemporada(true)}
+                      className="flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 px-3 py-1.5 rounded-xl transition shrink-0"
+                    >
+                      <Archive className="w-3.5 h-3.5" />
+                      Cerrar Temporada {temporadaActualNum}
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {tablaOrdenada.length > ITEMS_POR_PAGINA_TABLA && (
+              {temporadaArchivadaVista && (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap text-xs text-amber-950">
+                  <span>
+                    Archivo histórico de la <strong>Temporada {temporadaArchivadaVista.numero}</strong> (
+                    {temporadaArchivadaVista.totalPartidos || 0} partidos disputados)
+                  </span>
+                  {temporadaArchivadaVista.campeon && (
+                    <span className="font-bold text-amber-900">
+                      🥇 Campeón: {temporadaArchivadaVista.campeon}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {filasTablaActiva.length > ITEMS_POR_PAGINA_TABLA && (
                 <div className="relative">
                   <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
@@ -2708,23 +2871,28 @@ export default function App() {
               )}
             </div>
 
-            {confirmarReset && esMaster && (
+            {confirmarCerrarTemporada && esMaster && temporadaTablaSeleccionada === 'actual' && (
               <div className="bg-rose-50 border-b border-rose-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-                <p className="text-xs text-rose-900 font-medium">
-                  ¿Seguro que querés reiniciar todos los puntajes a 0 para arrancar una nueva temporada?
-                </p>
+                <div className="text-xs text-rose-900 space-y-0.5">
+                  <p className="font-bold">
+                    ¿Cerrar la Temporada {temporadaActualNum} e iniciar la Temporada {temporadaActualNum + 1}?
+                  </p>
+                  <p className="text-rose-700">
+                    La tabla actual quedará guardada para consultarla cuando quieran, y todos arrancarán la Temporada {temporadaActualNum + 1} con 0 puntos.
+                  </p>
+                </div>
                 <div className="flex gap-2 shrink-0">
                   <button
-                    onClick={() => setConfirmarReset(false)}
+                    onClick={() => setConfirmarCerrarTemporada(false)}
                     className="px-3 py-1.5 bg-white text-slate-700 border border-slate-300 rounded-lg text-xs font-semibold"
                   >
                     Cancelar
                   </button>
                   <button
-                    onClick={reiniciarTemporada}
+                    onClick={cerrarYArchivarTemporada}
                     className="px-3 py-1.5 bg-rose-600 text-white rounded-lg text-xs font-semibold"
                   >
-                    Sí, reiniciar
+                    Sí, cerrar y archivar
                   </button>
                 </div>
               </div>
@@ -2748,35 +2916,35 @@ export default function App() {
                   {tablaPaginada.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="py-8 text-center text-xs text-slate-400">
-                        No se encontraron jugadores con ese nombre.
+                        No se encontraron jugadores.
                       </td>
                     </tr>
                   ) : (
-                    tablaPaginada.map((j) => {
-                      const posReal = rankingMap[j.id] || 1;
-                      const efectividad = j.pj > 0 ? Math.round((j.puntos / (j.pj * 3)) * 100) : 0;
+                    tablaPaginada.map((fila) => {
+                      const posReal = fila.posicionGlobal;
+                      const efectividad = fila.pj > 0 ? Math.round((fila.puntos / (fila.pj * 3)) * 100) : 0;
                       let medalla = null;
-                      if (posReal === 1 && j.puntos > 0) medalla = '🥇';
-                      if (posReal === 2 && j.puntos > 0) medalla = '🥈';
-                      if (posReal === 3 && j.puntos > 0) medalla = '🥉';
+                      if (posReal === 1 && fila.puntos > 0) medalla = '🥇';
+                      if (posReal === 2 && fila.puntos > 0) medalla = '🥈';
+                      if (posReal === 3 && fila.puntos > 0) medalla = '🥉';
 
                       return (
-                        <tr key={j.id} className={posReal === 1 && j.puntos > 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
+                        <tr key={fila.id} className={posReal === 1 && fila.puntos > 0 ? 'bg-amber-50/40' : 'hover:bg-slate-50'}>
                           <td className="py-3 pl-4 pr-2 font-bold text-slate-500">{medalla || posReal}</td>
                           <td className="py-3 px-2">
                             <div className="flex items-center gap-2 flex-wrap">
-                              <AvatarJugador jugador={j} size="sm" />
-                              <span className="font-semibold text-slate-800">{nombreCompleto(j)}</span>
-                              <BadgePosicion posicion={j.posicion} />
+                              <AvatarJugador jugador={{ nombre: fila.nombre, fotoUrl: fila.fotoUrl }} size="sm" />
+                              <span className="font-semibold text-slate-800">{fila.nombre}</span>
+                              <BadgePosicion posicion={fila.posicionCancha} />
                             </div>
                           </td>
                           <td className="py-3 px-2 text-center font-extrabold text-emerald-700 text-base">
-                            {j.puntos || 0}
+                            {fila.puntos || 0}
                           </td>
-                          <td className="py-3 px-2 text-center text-slate-600">{j.pj || 0}</td>
-                          <td className="py-3 px-2 text-center font-medium text-emerald-600">{j.pg || 0}</td>
-                          <td className="py-3 px-2 text-center text-slate-500">{j.pe || 0}</td>
-                          <td className="py-3 px-2 text-center text-rose-500">{j.pp || 0}</td>
+                          <td className="py-3 px-2 text-center text-slate-600">{fila.pj || 0}</td>
+                          <td className="py-3 px-2 text-center font-medium text-emerald-600">{fila.pg || 0}</td>
+                          <td className="py-3 px-2 text-center text-slate-500">{fila.pe || 0}</td>
+                          <td className="py-3 px-2 text-center text-rose-500">{fila.pp || 0}</td>
                           <td className="py-3 pl-2 pr-4 text-right text-xs font-medium text-slate-500">
                             {efectividad}%
                           </td>
@@ -2798,25 +2966,46 @@ export default function App() {
           </div>
         )}
 
-        {/* ================= TAB 4: HISTORIAL DE PARTIDOS (PAGINADO) ================= */}
+        {/* ================= TAB 4: HISTORIAL DE PARTIDOS POR TEMPORADA (PAGINADO) ================= */}
         {activeTab === 'historial' && (
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-            <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <h2 className="font-bold text-slate-800 text-base">Historial de Partidos Jugados</h2>
+                <h2 className="font-bold text-slate-800 text-base">Historial de Partidos</h2>
                 <p className="text-xs text-slate-500">
-                  Registro cronológico de fechas disputadas, formaciones y ganadores
+                  Consultá los partidos disputados filtrando por temporada
                 </p>
               </div>
-              <span className="text-xs font-bold bg-slate-200 text-slate-700 px-2.5 py-1 rounded-full">
-                {historial.length} {historial.length === 1 ? 'partido' : 'partidos'}
-              </span>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={temporadaHistorialFiltro}
+                  onChange={(e) => {
+                    setTemporadaHistorialFiltro(e.target.value);
+                    setPaginaHistorial(1);
+                    setHistorialExpandidoId(null);
+                  }}
+                  className="bg-white border border-slate-300 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="todas">Todas las temporadas ({historial.length})</option>
+                  {numerosDeTemporadasDisponibles.map((numT) => {
+                    const cant = historial.filter((h) => (Number(h.temporada) || 1) === numT).length;
+                    return (
+                      <option key={numT} value={String(numT)}>
+                        Temporada {numT} ({cant})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
             </div>
 
-            {historial.length === 0 ? (
+            {historialFiltradoPorTemporada.length === 0 ? (
               <div className="p-10 text-center space-y-2">
                 <History className="w-8 h-8 text-slate-300 mx-auto" />
-                <p className="text-sm font-medium text-slate-500">Todavía no hay partidos cerrados en el historial.</p>
+                <p className="text-sm font-medium text-slate-500">
+                  No hay partidos registrados en esta selección.
+                </p>
                 <p className="text-xs text-slate-400">
                   Cuando se finalice un partido desde la pestaña Equipos aparecerá registrado acá.
                 </p>
@@ -2826,11 +3015,15 @@ export default function App() {
                 <div className="divide-y divide-slate-200">
                   {historialPaginado.map((h) => {
                     const expandido = historialExpandidoId === h.id;
+                    const tempNum = Number(h.temporada) || 1;
                     return (
                       <div key={h.id} className="p-4 space-y-3 hover:bg-slate-50/50 transition">
                         <div className="flex items-start justify-between gap-2 flex-wrap">
                           <div className="space-y-1">
                             <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                                Temporada {tempNum}
+                              </span>
                               <span className="text-xs font-bold text-slate-800">{h.fecha}</span>
                               <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold">
                                 Fútbol {h.jugadoresPorEquipo || 7}
@@ -2971,7 +3164,7 @@ export default function App() {
                     setPaginaHistorial(nuevaPag);
                     setHistorialExpandidoId(null);
                   }}
-                  totalRegistros={historial.length}
+                  totalRegistros={historialFiltradoPorTemporada.length}
                   labelItem="partidos"
                 />
               </>
@@ -3110,8 +3303,7 @@ export default function App() {
       {/* ================= MODAL DE GUÍA INTERACTIVA (ONBOARDING + AYUDA) ================= */}
       {guiaAbierta && pasoActualObj && (
         <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-xs z-50 flex items-end sm:items-center justify-center p-3 sm:p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4 animate-in fade-in duration-200">
-            {/* CABECERA DEL TOUR */}
+          <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <span
                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
@@ -3133,7 +3325,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* CONTENIDO DEL PASO */}
             <div className="space-y-2.5">
               <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 leading-snug">
                 {pasoActualObj.titulo}
@@ -3156,7 +3347,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* INDICADOR DE PROGRESO (PUNTITOS) */}
             <div className="flex items-center justify-center gap-1.5 pt-1">
               {pasosDeLaGuia.map((p, idx) => (
                 <button
@@ -3175,7 +3365,6 @@ export default function App() {
               ))}
             </div>
 
-            {/* BOTONES DE NAVEGACIÓN DEL TOUR */}
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
               <button
                 type="button"
@@ -3223,7 +3412,7 @@ export default function App() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-slate-900 flex items-center gap-2">
                 <Calendar className="w-5 h-5 text-emerald-600" />
-                Abrir Nueva Convocatoria
+                Abrir Convocatoria · Temporada {temporadaActualNum}
               </h3>
               <button
                 onClick={() => setModalNuevoPartidoAbierto(false)}
